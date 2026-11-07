@@ -1,5 +1,5 @@
 # Makefile per la gestione del server di gioco Godot
-.PHONY: build up down restart logs logs-db logs-server clean backup restore status
+.PHONY: build up down restart logs logs-db logs-server logs-proxy clean backup restore status dev-tools
 
 # Variabili
 COMPOSE_FILE = docker-compose.yml
@@ -14,15 +14,22 @@ build:
 up:
 	@echo "Starting game server and database..."
 	docker-compose -f $(COMPOSE_FILE) up -d
-	@echo "Services started:"
-	@echo "- Game server available on port 7000"
-	@echo "- phpMyAdmin available on http://localhost:8080"
+	@echo "Services started (public access only through the TLS proxy):"
+	@echo "- Public API:  https://<PUBLIC_DOMAIN>/api"
+	@echo "- Game server: wss://<PUBLIC_DOMAIN>/ws"
 	@echo "- Database accessible via: make db-shell"
+	@echo "- phpMyAdmin (dev only): make dev-tools"
+
+# phpMyAdmin, development only: bound to 127.0.0.1:8080, login with the DB credentials.
+# On a remote server open it through an SSH tunnel: ssh -L 8080:127.0.0.1:8080 <user>@<host>
+dev-tools:
+	docker-compose -f $(COMPOSE_FILE) --profile dev up -d phpmyadmin
+	@echo "- phpMyAdmin: http://localhost:8080 (only from this host)"
 
 # Ferma i servizi
 down:
 	@echo "Stopping services..."
-	docker-compose -f $(COMPOSE_FILE) down
+	docker-compose -f $(COMPOSE_FILE) --profile dev down
 
 # Riavvia i servizi
 restart: down up
@@ -38,6 +45,10 @@ logs-db:
 # Mostra i log del server di gioco
 logs-server:
 	docker-compose -f $(COMPOSE_FILE) logs -f game_server
+
+# Show the TLS proxy logs (certificate issuance/renewal)
+logs-proxy:
+	docker-compose -f $(COMPOSE_FILE) logs -f proxy
 
 # Stato dei servizi
 status:
@@ -78,9 +89,9 @@ clean:
 # Avvia solo database e phpMyAdmin (senza game server)
 db-only:
 	@echo "Starting database and phpMyAdmin..."
-	docker-compose -f $(COMPOSE_FILE) up -d mariadb phpmyadmin
+	docker-compose -f $(COMPOSE_FILE) --profile dev up -d mariadb phpmyadmin
 	@echo "Database services started:"
-	@echo "- phpMyAdmin: http://localhost:8080"
+	@echo "- phpMyAdmin: http://localhost:8080 (only from this host)"
 	@echo "- Database shell: make db-shell"
 
 # Setup iniziale completo
@@ -101,6 +112,8 @@ help:
 	@echo "  logs         - Show all logs"
 	@echo "  logs-db      - Show database logs"
 	@echo "  logs-server  - Show game server logs"
+	@echo "  logs-proxy   - Show TLS proxy logs"
+	@echo "  dev-tools    - Start phpMyAdmin (localhost:8080 only, dev profile)"
 	@echo "  status       - Show services status"
 	@echo "  db-shell     - Access database shell"
 	@echo "  server-shell - Access server shell"

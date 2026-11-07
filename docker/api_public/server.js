@@ -54,6 +54,10 @@ async function initDatabase() {
   }
 }
 
+// The API is reached through the TLS reverse proxy (Caddy): trust its X-Forwarded-For header so
+// rate limits apply to the real client IP and not to the proxy.
+app.set('trust proxy', 1);
+
 // Middleware
 app.use(helmet());
 app.use(cors());
@@ -65,6 +69,21 @@ const limiter = rateLimit({
   max: 100 // max 100 richieste per IP per finestra
 });
 app.use(limiter);
+
+// Stricter limits on the auth endpoints, per client IP.
+// Login: only failed attempts count (password guessing), so normal players are never blocked.
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 10,
+  skipSuccessfulRequests: true,
+  message: { error: 'Too many failed login attempts, try again later' }
+});
+// Register: every request counts (mass account creation).
+const registerLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: 5,
+  message: { error: 'Too many accounts created, try again later' }
+});
 
 // Middleware di autenticazione
 const authenticateToken = (req, res, next) => {
@@ -171,7 +190,7 @@ app.get('/health', (req, res) => {
 });
 
 // Registrazione utente con login automatico
-app.post('/api/auth/register', async (req, res) => {
+app.post('/api/auth/register', registerLimiter, async (req, res) => {
   try {
     const { error, value } = userRegistrationSchema.validate(req.body);
     if (error) {
@@ -224,7 +243,7 @@ app.post('/api/auth/register', async (req, res) => {
 });
 
 // Login utente
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', loginLimiter, async (req, res) => {
   try {
     const { error, value } = userLoginSchema.validate(req.body);
     if (error) {

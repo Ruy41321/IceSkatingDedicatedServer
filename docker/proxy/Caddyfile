@@ -1,0 +1,16 @@
+# TLS reverse proxy for Ice Skating: the only service exposed to the Internet.
+# PUBLIC_DOMAIN must resolve to this host. For a public domain Caddy obtains and renews a
+# Let's Encrypt certificate automatically (ports 80 and 443 must be reachable); for "localhost"
+# it uses its own local CA (development only: clients do not trust it).
+
+{$PUBLIC_DOMAIN:localhost} {
+	# Game server WebSocket: wss://<domain>/ws
+	handle /ws {
+		reverse_proxy game_server:{$WEBSOCKET_PORT:7001}
+	}
+
+	# Public REST API: https://<domain>/api/... and /health
+	handle {
+		reverse_proxy public_api_server:{$PUBLIC_API_PORT:3000}
+	}
+}

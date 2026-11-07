@@ -15,7 +15,8 @@ The Docker environment consists of:
 - **🗄️ MariaDB Database**: Stores user data, leaderboards, and game statistics  
 - **🌐 Public API**: Handles client authentication and public game data
 - **🔒 Private API**: Internal API for server-to-database communication
-- **📊 PHPMyAdmin**: Database management interface (development only)
+- **🔐 TLS proxy (Caddy)**: The only public entry point: HTTPS for the public API, WSS for the game server
+- **📊 PHPMyAdmin**: Database management interface (development only, not started by default)
 
 ## ⚙️ Setup Instructions
 
@@ -23,7 +24,7 @@ The Docker environment consists of:
 
 **Critical Step**: Before running the Docker environment, you must export a dedicated server build from Godot:
 
-1. Open the project in Godot 4.4
+1. Open the project in Godot 4.5
 2. Go to `Project > Export`
 3. Select the "Dedicated Server" export preset
 4. Export the build to: `docker/game_server/build/`
@@ -48,6 +49,8 @@ cp .env.example .env  # If available
 # Edit .env with your specific configurations
 ```
 
+Set `PUBLIC_DOMAIN` to the server domain (see [TLS](#-tls-https--wss)).
+
 ### 3. Start the Environment
 
 ```bash
@@ -63,8 +66,13 @@ docker-compose down
 
 ## 🔧 Service Details
 
+### TLS proxy (Caddy)
+- **Ports**: 80 (ACME challenge, redirect) and 443 (public)
+- **Routes**: `wss://<PUBLIC_DOMAIN>/ws` → game server, `https://<PUBLIC_DOMAIN>/...` → public API
+- **Config**: `docker/proxy/Caddyfile`
+
 ### Game Server
-- **Port**: 7000 (configurable)
+- **Port**: 7001, published on `127.0.0.1` only (clients connect through the proxy)
 - **Type**: Headless Godot dedicated server
 - **Function**: Authoritative multiplayer game logic
 
@@ -74,15 +82,18 @@ docker-compose down
 - **Function**: Persistent storage for users and leaderboards
 
 ### Public API
-- **Port**: 3000
+- **Port**: 3000, published on `127.0.0.1` only (clients connect through the proxy)
 - **Function**: Client authentication and public data access
+- **Rate limits** (per client IP): 100 requests / 15 min overall, 10 failed logins / 15 min, 5 registrations / hour
 
 ### Private API  
-- **Port**: 3001 (internal)
+- **Port**: 3001 (internal Docker network only, no rate limit: every request comes from the game server)
 - **Function**: Server-side database operations
 
 ### PHPMyAdmin (Development)
-- **Port**: 8080
+- **Port**: 8080, bound to `127.0.0.1` only; started only with `make dev-tools` (compose profile `dev`)
+- **Login**: with the DB credentials (no automatic login)
+- **Remote server**: use an SSH tunnel: `ssh -L 8080:127.0.0.1:8080 <user>@<host>`, then open http://localhost:8080
 - **Function**: Database administration interface
 
 ## 🛠️ Development Commands
@@ -104,15 +115,33 @@ make reset-db
 make clean
 ```
 
+## 🔒 TLS (https / wss)
+
+All client traffic goes through Caddy, which terminates TLS and gets its certificate automatically:
+
+1. Get a domain (or a subdomain, e.g. from a free dynamic DNS provider) and create a DNS `A` record
+   pointing to the server public IP. Let's Encrypt does not issue certificates for
+   `*.amazonaws.com` EC2 hostnames.
+2. Open ports **80** and **443** (TCP, plus 443/UDP for HTTP/3) in the firewall / AWS security
+   group, and close the old public ports 3000, 7001 and 8080.
+3. Set `PUBLIC_DOMAIN=<your domain>` in `.env` and run `make up`. Caddy obtains and renews a
+   Let's Encrypt certificate (check with `make logs-proxy`).
+4. In the Godot project set `GlobalVariables.SERVER_IP` to the same domain and export new client
+   builds: they connect to `wss://<domain>/ws` and `https://<domain>`.
+
+With `PUBLIC_DOMAIN=localhost` Caddy uses its own local CA (development only: game clients do not
+trust it). For local development without the backend use `LevelManager.use_local_server`
+(`ws://localhost:7001`, no TLS).
+
 ## 🚀 Production Deployment
 
 For production deployment:
 
-1. Ensure proper environment variables are set
-2. Remove development services (PHPMyAdmin)
-3. Configure proper SSL/TLS certificates
+1. Ensure proper environment variables are set (passwords, `JWT_SECRET`, `PUBLIC_DOMAIN`)
+2. Do not start the `dev` profile (phpMyAdmin)
+3. Configure TLS as described above
 4. Set up monitoring and logging
-5. Configure firewall rules
+5. Configure firewall rules (only 80 and 443 public)
 
 ## 🔍 Troubleshooting
 
@@ -139,6 +168,7 @@ For production deployment:
 docker/
 ├── README.md                    # This file
 ├── docker-compose.yml           # Main orchestration file
+├── proxy/Caddyfile              # TLS reverse proxy configuration
 ├── Makefile                     # Development commands
 ├── .env                         # Environment variables
 ├── game_server/

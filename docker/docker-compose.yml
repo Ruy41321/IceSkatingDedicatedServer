@@ -44,7 +44,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:-your_jwt_secret_key_here}
       NODE_ENV: ${NODE_ENV:-production}
     ports:
-      - "${PUBLIC_API_PORT:-3000}:${PUBLIC_API_PORT:-3000}"
+      # Loopback only (local debugging on the host): clients use https:// through the proxy
+      - "127.0.0.1:${PUBLIC_API_PORT:-3000}:${PUBLIC_API_PORT:-3000}"
     networks:
       - game_network
     depends_on:
@@ -91,19 +92,18 @@ services:
       timeout: 10s
       retries: 3
 
-  # phpMyAdmin per gestione database (opzionale)
+  # phpMyAdmin (development only): started only with the "dev" profile (make dev-tools),
+  # reachable only from the host (use an SSH tunnel on a remote server), login with DB credentials
   phpmyadmin:
     image: phpmyadmin/phpmyadmin:latest
     container_name: game_phpmyadmin
     restart: unless-stopped
+    profiles: ["dev"]
     environment:
       PMA_HOST: mariadb
       PMA_PORT: 3306
-      PMA_USER: ${DB_USER:-gameuser}
-      PMA_PASSWORD: ${DB_PASSWORD:-secure_game_password}
-      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-secure_root_password}
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     networks:
       - game_network
     depends_on:
@@ -127,8 +127,8 @@ services:
       MAX_PLAYERS: ${MAX_PLAYERS:-32}
       SERVER_NAME: ${SERVER_NAME:-My Godot Game Server}
     ports:
-      # Porta WebSocket del server di gioco esposta all'esterno (TCP)
-      - "${WEBSOCKET_PORT:-7001}:${WEBSOCKET_PORT:-7001}/tcp"
+      # Loopback only (local debugging on the host): clients use wss://<domain>/ws through the proxy
+      - "127.0.0.1:${WEBSOCKET_PORT:-7001}:${WEBSOCKET_PORT:-7001}/tcp"
     networks:
       - game_network
     depends_on:
@@ -137,6 +137,30 @@ services:
     volumes:
       - game_logs:/app/logs
       - "game_data:/home/gameserver/.local/share/godot/app_userdata/Ice Skating"
+
+  # TLS reverse proxy: the only service reachable from the Internet.
+  # https://<PUBLIC_DOMAIN>/api/... -> public API, wss://<PUBLIC_DOMAIN>/ws -> game server.
+  proxy:
+    image: caddy:2.8-alpine
+    container_name: game_proxy
+    restart: unless-stopped
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-localhost}
+      PUBLIC_API_PORT: ${PUBLIC_API_PORT:-3000}
+      WEBSOCKET_PORT: ${WEBSOCKET_PORT:-7001}
+    ports:
+      - "80:80"      # ACME HTTP challenge and redirect to HTTPS
+      - "443:443"
+      - "443:443/udp"  # HTTP/3
+    volumes:
+      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data      # Certificates and keys: keep it, or Let's Encrypt rate limits may hit
+      - caddy_config:/config
+    networks:
+      - game_network
+    depends_on:
+      - public_api_server
+      - game_server
 
 networks:
   game_network:
@@ -153,4 +177,8 @@ volumes:
   api_logs_public:
     driver: local
   api_logs_private:
+    driver: local
+  caddy_data:
+    driver: local
+  caddy_config:
     driver: local

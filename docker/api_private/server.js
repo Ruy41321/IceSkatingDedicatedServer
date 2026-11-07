@@ -4,7 +4,6 @@ const cors = require('cors');
 const helmet = require('helmet');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
-const rateLimit = require('express-rate-limit');
 const winston = require('winston');
 const Joi = require('joi');
 require('dotenv').config();
@@ -59,12 +58,8 @@ app.use(helmet());
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
-// Rate limiting
-const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minuti
-  max: 100 // max 100 richieste per IP per finestra
-});
-app.use(limiter);
+// No rate limiting: this API is reachable only from the Docker network and every request comes
+// from the game server, so a per-IP limit would throttle all players at once.
 
 // Middleware di autenticazione
 const authenticateToken = (req, res, next) => {
