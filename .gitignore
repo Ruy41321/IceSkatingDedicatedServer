@@ -1,1 +1,3 @@
 docker/.env
+docker/api/node_modules/
+docker/backups/

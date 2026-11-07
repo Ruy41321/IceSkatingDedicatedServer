@@ -1,0 +1,2 @@
+*.sh text eol=lf
+*.x86_64 binary

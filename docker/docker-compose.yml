@@ -1,185 +1,106 @@
+# Ice Skating backend (production). TLS is terminated by Caddy on the host, which proxies
+# https://<domain>/ -> api and wss://<domain>/ws -> game_server. Both are published on the
+# host's loopback only. Development: add docker-compose.dev.yml (see Makefile, "make dev-up").
+name: iceskating
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
-  # Database MariaDB per la leaderboard
-  mariadb:
-    image: mariadb:10.11
-    container_name: game_database
+  db:
+    image: postgres:17-alpine
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-secure_root_password}
-      MYSQL_DATABASE: ${DB_NAME:-gamedb}
-      MYSQL_USER: ${DB_USER:-gameuser}
-      MYSQL_PASSWORD: ${DB_PASSWORD:-secure_game_password}
+      POSTGRES_DB: ${POSTGRES_DB:-iceskating}
+      POSTGRES_USER: ${POSTGRES_USER:-iceskating}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    # Small footprint: the VPS is shared with other stacks.
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=30", "-c", "work_mem=2MB"]
     volumes:
-      - mariadb_data:/var/lib/mysql
-      - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
-    networks:
-      - game_network
-    ports:
-      # Porta esposta solo internamente alla rete Docker
-      - "3306"
+      - db_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "$DB_USER", "-p$DB_PASSWORD"]
-      timeout: 20s
-      retries: 10
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
-      start_period: 30s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    mem_limit: 256m
+    logging: *logging
+    networks: [backend]
 
-  # API Server Pubblico (accesso esterno)
-  public_api_server:
-    build:
-      context: ./api_public
-      dockerfile: Dockerfile
-    container_name: game_api_server_public
+  # One API, two listeners: 3000 public (published on loopback, behind Caddy), 3001 internal
+  # (game server only: never published, and it also requires X-Internal-Token).
+  api:
+    build: ./api
+    image: iceskating-api:local
     restart: unless-stopped
     environment:
-      # Configurazione database
-      DB_HOST: mariadb
-      DB_PORT: 3306
-      DB_NAME: ${DB_NAME:-gamedb}
-      DB_USER: ${DB_USER:-gameuser}
-      DB_PASSWORD: ${DB_PASSWORD:-secure_game_password}
-      
-      # Configurazione API server
-      API_PORT: ${PUBLIC_API_PORT:-3000}
-      JWT_SECRET: ${JWT_SECRET:-your_jwt_secret_key_here}
       NODE_ENV: ${NODE_ENV:-production}
+      POSTGRES_HOST: db
+      POSTGRES_DB: ${POSTGRES_DB:-iceskating}
+      POSTGRES_USER: ${POSTGRES_USER:-iceskating}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?set INTERNAL_API_SECRET in .env}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL in .env}
+      MAIL_TRANSPORT: ${MAIL_TRANSPORT:-smtp}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_SECURITY: ${SMTP_SECURITY:-tls}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-Ice Skating}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-loopback,172.16.0.0/12}
+      RATE_LIMIT_GLOBAL_PER_15MIN: ${RATE_LIMIT_GLOBAL_PER_15MIN:-300}
+      RATE_LIMIT_LOGIN_FAILURES_PER_15MIN: ${RATE_LIMIT_LOGIN_FAILURES_PER_15MIN:-10}
+      RATE_LIMIT_REGISTER_PER_HOUR: ${RATE_LIMIT_REGISTER_PER_HOUR:-5}
+      RATE_LIMIT_TOKEN_REDEEM_PER_15MIN: ${RATE_LIMIT_TOKEN_REDEEM_PER_15MIN:-20}
+      RATE_LIMIT_MAIL_PER_15MIN: ${RATE_LIMIT_MAIL_PER_15MIN:-3}
+      RATE_LIMIT_MAIL_PER_RECIPIENT_PER_15MIN: ${RATE_LIMIT_MAIL_PER_RECIPIENT_PER_15MIN:-3}
     ports:
-      # Loopback only (local debugging on the host): clients use https:// through the proxy
-      - "127.0.0.1:${PUBLIC_API_PORT:-3000}:${PUBLIC_API_PORT:-3000}"
-    networks:
-      - game_network
+      - "127.0.0.1:${API_HOST_PORT:-8090}:3000"
     depends_on:
-      mariadb:
+      db:
         condition: service_healthy
-    volumes:
-      - api_logs_public:/app/logs
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:${PUBLIC_API_PORT:-3000}/api/v1/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  # API Server Interno (solo per game_server)
-  private_api_server:
-    build:
-      context: ./api_private
-      dockerfile: Dockerfile
-    container_name: game_api_server_private
-    restart: unless-stopped
-    environment:
-      # Configurazione database
-      DB_HOST: mariadb
-      DB_PORT: 3306
-      DB_NAME: ${DB_NAME:-gamedb}
-      DB_USER: ${DB_USER:-gameuser}
-      DB_PASSWORD: ${DB_PASSWORD:-secure_game_password}
-      
-      # Configurazione API server
-      API_PORT: ${PRIVATE_API_PORT:-3001}
-      JWT_SECRET: ${JWT_SECRET:-your_jwt_secret_key_here}
-      NODE_ENV: ${NODE_ENV:-production}
-    # NESSUNA PORTA ESPOSTA - solo rete interna
+    mem_limit: 256m
+    logging: *logging
     networks:
-      - game_network
-    depends_on:
-      mariadb:
-        condition: service_healthy
-    volumes:
-      - api_logs_private:/app/logs
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:${PRIVATE_API_PORT:-3001}/api/v1/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
+      backend:
+        # Godot's HTTPClient refuses host names shorter than 4 characters ("api"): the game server
+        # uses this alias.
+        aliases: [internal-api]
 
-  # phpMyAdmin (development only): started only with the "dev" profile (make dev-tools),
-  # reachable only from the host (use an SSH tunnel on a remote server), login with DB credentials
-  phpmyadmin:
-    image: phpmyadmin/phpmyadmin:latest
-    container_name: game_phpmyadmin
-    restart: unless-stopped
-    profiles: ["dev"]
-    environment:
-      PMA_HOST: mariadb
-      PMA_PORT: 3306
-    ports:
-      - "127.0.0.1:8080:80"
-    networks:
-      - game_network
-    depends_on:
-      mariadb:
-        condition: service_healthy
-
-  # Server dedicato Godot
   game_server:
     build:
       context: ./game_server
       dockerfile: Dockerfile.gameserver
-    container_name: godot_game_server
+    image: iceskating-game-server:local
     restart: unless-stopped
     environment:
-      # API server configuration (instead of direct database access)
-      # Base URL of the private API; must end with "/" (same convention as the registry baseUrl)
-      API_SERVER_URL: http://game_api_server_private:${PRIVATE_API_PORT:-3001}/api/v1/
-      API_SECRET: ${JWT_SECRET:-your_jwt_secret_key_here}
-      
-      # Configurazione server di gioco
-      WEBSOCKET_PORT: ${WEBSOCKET_PORT:-7001}
+      # Internal listener of the API; must end with "/" (same convention as the registry baseUrl).
+      API_SERVER_URL: http://internal-api:3001/api/v1/
+      INTERNAL_API_SECRET: ${INTERNAL_API_SECRET}
+      WEBSOCKET_PORT: 7001
       MAX_PLAYERS: ${MAX_PLAYERS:-32}
-      SERVER_NAME: ${SERVER_NAME:-My Godot Game Server}
     ports:
-      # Loopback only (local debugging on the host): clients use wss://<domain>/ws through the proxy
-      - "127.0.0.1:${WEBSOCKET_PORT:-7001}:${WEBSOCKET_PORT:-7001}/tcp"
-    networks:
-      - game_network
-    depends_on:
-      private_api_server:
-        condition: service_healthy
+      - "127.0.0.1:${GAME_HOST_PORT:-8091}:7001"
     volumes:
-      - game_logs:/app/logs
+      # Godot user:// (generated .map files and server settings): keep it, the DB indexes these files.
       - "game_data:/home/gameserver/.local/share/godot/app_userdata/Ice Skating"
-
-  # TLS reverse proxy: the only service reachable from the Internet.
-  # https://<PUBLIC_DOMAIN>/api/... -> public API, wss://<PUBLIC_DOMAIN>/ws -> game server.
-  proxy:
-    image: caddy:2.8-alpine
-    container_name: game_proxy
-    restart: unless-stopped
-    environment:
-      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-localhost}
-      PUBLIC_API_PORT: ${PUBLIC_API_PORT:-3000}
-      WEBSOCKET_PORT: ${WEBSOCKET_PORT:-7001}
-    ports:
-      - "80:80"      # ACME HTTP challenge and redirect to HTTPS
-      - "443:443"
-      - "443:443/udp"  # HTTP/3
-    volumes:
-      - ./proxy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data      # Certificates and keys: keep it, or Let's Encrypt rate limits may hit
-      - caddy_config:/config
-    networks:
-      - game_network
     depends_on:
-      - public_api_server
-      - game_server
+      api:
+        condition: service_healthy
+    mem_limit: 512m
+    logging: *logging
+    networks: [backend]
 
 networks:
-  game_network:
-    driver: bridge
-    internal: false
+  backend: {}
 
 volumes:
-  mariadb_data:
-    driver: local
-  game_logs:
-    driver: local
-  game_data:
-    driver: local
-  api_logs_public:
-    driver: local
-  api_logs_private:
-    driver: local
-  caddy_data:
-    driver: local
-  caddy_config:
-    driver: local
+  db_data: {}
+  game_data: {}

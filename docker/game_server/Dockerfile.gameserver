@@ -1,50 +1,17 @@
-# Dockerfile per il server dedicato Godot
+# Headless Godot dedicated server (Linux export of the IceSkating project, "Linux" preset).
 FROM ubuntu:22.04
 
-# Aggiorna package list (layer separato per cache)
-RUN apt-get update
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd -m -s /bin/bash gameserver \
+ && mkdir -p "/home/gameserver/.local/share/godot/app_userdata/Ice Skating" \
+ && chown -R gameserver:gameserver /home/gameserver/.local
 
-# Installa dipendenze essenziali (layer separato)
-RUN apt-get install -y ca-certificates
-
-# Installa tool di rete per debug (opzionale - layer separato)
-RUN apt-get install -y netcat-traditional
-
-# Pulizia cache APT
-RUN rm -rf /var/lib/apt/lists/*
-
-# Crea utente non-root per sicurezza (layer separato)
-RUN useradd -m -s /bin/bash gameserver
-
-# Directory di lavoro
 WORKDIR /app
+COPY --chmod=755 build/IceSkating.x86_64 /app/IceSkating.x86_64
+COPY --chmod=755 start_server.sh /app/start_server.sh
 
-# Crea directory per logs e dati (prima di copiare i file)
-RUN mkdir -p /app/logs /app/data
-
-# Copia cartella build (cambierà spesso - layer separato)
-COPY build /app/build
-
-# Copia script di avvio (cambierà spesso - layer separato)
-COPY start_server.sh /app/start_server.sh
-
-# Imposta permessi per eseguibili (layer separato)
-RUN find /app/build -name "*.x86_64" -exec chmod +x {} \; && \
-    find /app/build -name "*.exe" -exec chmod +x {} \; && \
-    chmod +x /app/start_server.sh
-
-# Cambia ownership a gameserver (layer separato)
-RUN chown -R gameserver:gameserver /app
-
-# Cambia all'utente non-root
 USER gameserver
-
-# Crea directory Godot per l'utente (layer separato)
-RUN mkdir -p "/home/gameserver/.local/share/godot/app_userdata/Ice Skating" && \
-    chmod -R 755 /home/gameserver/.local
-
-# Porta del server (configurabile tramite environment)
-EXPOSE 7000
-
-# Comando di avvio
+EXPOSE 7001
 CMD ["/app/start_server.sh"]
