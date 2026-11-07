@@ -119,15 +119,19 @@ make clean
 
 All client traffic goes through Caddy, which terminates TLS and gets its certificate automatically:
 
-1. Get a domain (or a subdomain, e.g. from a free dynamic DNS provider) and create a DNS `A` record
-   pointing to the server public IP. Let's Encrypt does not issue certificates for
-   `*.amazonaws.com` EC2 hostnames.
+1. Point the domain to the server with a DNS `A` record (production:
+   `iceskating.luigipennisi.dev`). Let's Encrypt does not issue certificates for `*.amazonaws.com`
+   EC2 hostnames.
 2. Open ports **80** and **443** (TCP, plus 443/UDP for HTTP/3) in the firewall / AWS security
    group, and close the old public ports 3000, 7001 and 8080.
 3. Set `PUBLIC_DOMAIN=<your domain>` in `.env` and run `make up`. Caddy obtains and renews a
    Let's Encrypt certificate (check with `make logs-proxy`).
-4. In the Godot project set `GlobalVariables.SERVER_IP` to the same domain and export new client
-   builds: they connect to `wss://<domain>/ws` and `https://<domain>`.
+4. Clients do not hard-code the domain: they read the API base URL from the service registry
+   (`https://registry.luigipennisi.dev`, record `ice-skating-api`, currently
+   `https://iceskating.luigipennisi.dev/api/v1/`) and connect to `wss://<same host>/ws`. To move the
+   backend, update that record: no new client build is needed.
+
+All API endpoints are versioned under `/api/v1/` (e.g. `/api/v1/auth/login`, `/api/v1/health`).
 
 With `PUBLIC_DOMAIN=localhost` Caddy uses its own local CA (development only: game clients do not
 trust it). For local development without the backend use `LevelManager.use_local_server`

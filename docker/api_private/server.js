@@ -102,8 +102,11 @@ const mapCompletionSchema = Joi.object({
 // ENDPOINTS
 // =======================
 
+// Every endpoint is versioned under /api/v1/ (the base URL published by the service registry)
+const api = express.Router();
+
 // Verifica token JWT
-app.get('/api/auth/verify', authenticateToken, async (req, res) => {
+api.get('/auth/verify', authenticateToken, async (req, res) => {
   try {
     const userId = req.user.userId;
 
@@ -148,14 +151,14 @@ app.get('/api/auth/verify', authenticateToken, async (req, res) => {
 });
 
 // Health check
-app.get('/health', (req, res) => {
+api.get('/health', (req, res) => {
   res.json({ status: 'OK', timestamp: new Date().toISOString() });
 });
 
 
 // Ottieni la prima mappa di difficolta x non giocata da i 2 utenti specificati
 
-app.get('/api/maps/first-uncompleted', async (req, res) => {
+api.get('/maps/first-uncompleted', async (req, res) => {
 	try {
 		const difficulty = parseInt(req.query.difficulty);
 		const userId1 = parseInt(req.query.user_id1);
@@ -201,7 +204,7 @@ app.get('/api/maps/first-uncompleted', async (req, res) => {
 });
 
 // Registra il completamento di una mappa da parte di un utente
-app.post('/api/maps/user-completed', async (req, res) => {
+api.post('/maps/user-completed', async (req, res) => {
   try {
     const { error, value } = Joi.object({
       user_id: Joi.number().integer().positive().required(),
@@ -307,7 +310,7 @@ app.post('/api/maps/user-completed', async (req, res) => {
 });
 
 // Registra il completamento di una mappa in modalità ranked
-app.post('/api/ranked/user-completed', async (req, res) => {
+api.post('/ranked/user-completed', async (req, res) => {
   try {
     const { error, value } = Joi.object({
       user_id: Joi.number().integer().positive().required(),
@@ -402,7 +405,7 @@ app.post('/api/ranked/user-completed', async (req, res) => {
 });
 
 // Inserisci una nuova mappa nel database
-app.post('/api/maps/new', async (req, res) => {
+api.post('/maps/new', async (req, res) => {
   try {
     const { error, value } = Joi.object({
       map_name: Joi.string().min(3).max(100).required(),
@@ -449,7 +452,7 @@ app.post('/api/maps/new', async (req, res) => {
 });
 
 // Aggiorna le statistiche di una mappa (solo rete interna)
-app.post('/api/maps/update-stats', async (req, res) => {
+api.post('/maps/update-stats', async (req, res) => {
   try {
     const { error, value } = Joi.object({
       map_name: Joi.string().min(1).max(100).required(),
@@ -507,7 +510,7 @@ app.post('/api/maps/update-stats', async (req, res) => {
 });
 
 // Ottieni il valore massimo di maps_completed tra gli utenti specificati
-app.post('/api/users/max-maps-completed', async (req, res) => {
+api.post('/users/max-maps-completed', async (req, res) => {
   try {
     const { error, value } = Joi.object({
       user_ids: Joi.array().items(Joi.number().integer().positive()).min(1).required()
@@ -543,6 +546,8 @@ app.post('/api/users/max-maps-completed', async (req, res) => {
     res.status(500).json({ error: 'Errore interno del server' });
   }
 });
+
+app.use('/api/v1', api);
 
 // Error handler
 app.use((error, req, res, next) => {

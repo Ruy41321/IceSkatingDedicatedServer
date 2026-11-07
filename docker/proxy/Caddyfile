@@ -9,7 +9,7 @@
 		reverse_proxy game_server:{$WEBSOCKET_PORT:7001}
 	}
 
-	# Public REST API: https://<domain>/api/... and /health
+	# Public REST API: https://<domain>/api/v1/... (base URL published by the service registry)
 	handle {
 		reverse_proxy public_api_server:{$PUBLIC_API_PORT:3000}
 	}

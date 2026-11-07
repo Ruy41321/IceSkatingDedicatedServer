@@ -54,7 +54,7 @@ services:
     volumes:
       - api_logs_public:/app/logs
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:${PUBLIC_API_PORT:-3000}/health"]
+      test: ["CMD", "curl", "-f", "http://localhost:${PUBLIC_API_PORT:-3000}/api/v1/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -87,7 +87,7 @@ services:
     volumes:
       - api_logs_private:/app/logs
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:${PRIVATE_API_PORT:-3001}/health"]
+      test: ["CMD", "curl", "-f", "http://localhost:${PRIVATE_API_PORT:-3001}/api/v1/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -118,8 +118,9 @@ services:
     container_name: godot_game_server
     restart: unless-stopped
     environment:
-      # Configurazione API server (invece del database diretto)
-      API_SERVER_URL: http://game_api_server_private:${PRIVATE_API_PORT:-3000}
+      # API server configuration (instead of direct database access)
+      # Base URL of the private API; must end with "/" (same convention as the registry baseUrl)
+      API_SERVER_URL: http://game_api_server_private:${PRIVATE_API_PORT:-3001}/api/v1/
       API_SECRET: ${JWT_SECRET:-your_jwt_secret_key_here}
       
       # Configurazione server di gioco

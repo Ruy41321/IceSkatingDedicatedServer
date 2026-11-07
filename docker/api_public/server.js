@@ -139,8 +139,11 @@ function generateAuthToken(userId, username) {
 // ENDPOINTS
 // =======================
 
+// Every endpoint is versioned under /api/v1/ (the base URL published by the service registry)
+const api = express.Router();
+
 // Verifica token JWT
-app.get('/api/auth/verify', authenticateToken, async (req, res) => {
+api.get('/auth/verify', authenticateToken, async (req, res) => {
   try {
     const userId = req.user.userId;
 
@@ -185,12 +188,12 @@ app.get('/api/auth/verify', authenticateToken, async (req, res) => {
 });
 
 // Health check
-app.get('/health', (req, res) => {
+api.get('/health', (req, res) => {
   res.json({ status: 'OK', timestamp: new Date().toISOString() });
 });
 
 // Registrazione utente con login automatico
-app.post('/api/auth/register', registerLimiter, async (req, res) => {
+api.post('/auth/register', registerLimiter, async (req, res) => {
   try {
     const { error, value } = userRegistrationSchema.validate(req.body);
     if (error) {
@@ -243,7 +246,7 @@ app.post('/api/auth/register', registerLimiter, async (req, res) => {
 });
 
 // Login utente
-app.post('/api/auth/login', loginLimiter, async (req, res) => {
+api.post('/auth/login', loginLimiter, async (req, res) => {
   try {
     const { error, value } = userLoginSchema.validate(req.body);
     if (error) {
@@ -316,7 +319,7 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
 });
 
 // Ottieni leaderboard
-app.get('/api/leaderboard', async (req, res) => {
+api.get('/leaderboard', async (req, res) => {
   try {
     const limit = Math.min(parseInt(req.query.limit) || 10, 100);
     const offset = Math.max(parseInt(req.query.offset) || 0, 0);
@@ -335,7 +338,7 @@ app.get('/api/leaderboard', async (req, res) => {
 });
 
 // Ottieni leaderboard dei livelli completati
-app.get('/api/leaderboard/levels', async (req, res) => {
+api.get('/leaderboard/levels', async (req, res) => {
   try {
     const limit = Math.min(parseInt(req.query.limit) || 10, 100);
     const offset = Math.max(parseInt(req.query.offset) || 0, 0);
@@ -359,6 +362,8 @@ app.get('/api/leaderboard/levels', async (req, res) => {
     res.status(500).json({ error: 'Errore interno del server' });
   }
 });
+
+app.use('/api/v1', api);
 
 // Error handler
 app.use((error, req, res, next) => {
