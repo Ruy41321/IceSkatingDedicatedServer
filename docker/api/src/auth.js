@@ -254,9 +254,10 @@ function createAuth({ pool, config, mailer }) {
         const row = rows[0];
         if (!row) return null;
         if (row.revoked_at) {
-          // Replay of a rotated token: the family can no longer be trusted.
-          await db.query('UPDATE refresh_tokens SET revoked_at = now() WHERE family_id = $1 AND revoked_at IS NULL', [row.family_id]);
-          log.warn('Refresh token reuse detected, session revoked', { userId: row.user_id });
+          // Replay of a rotated token: the family can no longer be trusted. (A token revoked by
+          // logout or a password reset also lands here; its family has nothing left to revoke.)
+          const { rowCount } = await db.query('UPDATE refresh_tokens SET revoked_at = now() WHERE family_id = $1 AND revoked_at IS NULL', [row.family_id]);
+          if (rowCount > 0) log.warn('Refresh token reuse detected, session revoked', { userId: row.user_id });
           return null;
         }
         if (row.expired || !row.email_verified_at) return null;

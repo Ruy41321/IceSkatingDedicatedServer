@@ -1,0 +1,190 @@
+# Deploying the Ice Skating backend
+
+How the backend runs on the VPS, as deployed on **2026-11-08**, and how to update it. Every command
+below was run during that deployment.
+
+| Tag | Where |
+| --- | --- |
+| `[local]` | Your PC, in **Git Bash**, from the root of this repository |
+| `[vps]` | On the server: `ssh iceskating-vps` (user `deploy`, in the `docker` group) |
+
+## What runs where
+
+```
+Internet ── 443 ──► Caddy (host, systemd) ── /etc/caddy/sites/iceskating.caddy
+                     │  https://iceskating.luigipennisi.dev/*    ─► 127.0.0.1:8090 ─► api:3000  (public listener)
+                     │  wss://iceskating.luigipennisi.dev/ws     ─► 127.0.0.1:8091 ─► game_server:7001
+                     ▼
+   /opt/iceskating (compose project "iceskating", network "backend")
+     db           postgres:17-alpine   no host port            256 MB limit
+     api          Node 22              3000 public, 3001 internal (never published)   256 MB
+     game_server  Godot 4.5.1 headless ─► http://internal-api:3001/api/v1/ + X-Internal-Token   512 MB
+```
+
+- The VPS is shared with the Game Launcher stack, the ServiceRegistry and other sites: only touch
+  the `iceskating` containers, `/opt/iceskating` and `/etc/caddy/sites/iceskating.caddy`.
+- Real footprint after start: ~95 MB RAM for the three containers.
+- Clients find the backend through the ServiceRegistry record `ice-skating-api` / `production`,
+  `baseUrl = https://iceskating.luigipennisi.dev/api/v1/` (trailing slash mandatory). Moving the
+  backend to another host = update that record in the registry panel (`http://localhost:9091`
+  through an SSH tunnel), no new game build.
+
+## First deployment
+
+### 1. Copy the stack `[local]`
+
+The VPS gets the committed `docker/` tree (no git checkout there). `core.autocrlf=false` matters:
+without it `git archive` writes Windows line endings and the shell script and `.env` break.
+
+```bash
+git -c core.autocrlf=false archive --format=tar HEAD:docker | ssh iceskating-vps 'tar -x -C /opt/iceskating'
+```
+
+### 2. Secrets `[vps]`
+
+Generated on the server, never printed (hex: no `$` for compose to interpolate):
+
+```bash
+cd /opt/iceskating && umask 077 && sed -e "s|^NODE_ENV=.*|NODE_ENV=production|" -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 32)|" -e "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -hex 48)|" -e "s|^INTERNAL_API_SECRET=.*|INTERNAL_API_SECRET=$(openssl rand -hex 48)|" .env.example > .env
+```
+
+The SMTP password is written by the mailbox owner only, from their own terminal (it asks without
+echoing and stores it single-quoted, so compose takes it literally; it must not contain `'`):
+
+```bash
+ssh -t iceskating-vps 'read -rsp "SMTP password: " p; echo; sed -i "/^SMTP_PASSWORD=/d" /opt/iceskating/.env && printf "SMTP_PASSWORD=\x27%s\x27\n" "$p" >> /opt/iceskating/.env && echo OK; unset p'
+```
+
+Check without showing secrets:
+
+```bash
+awk -F= '/^(POSTGRES_PASSWORD|JWT_SECRET|INTERNAL_API_SECRET|SMTP_PASSWORD)=/{print $1, length($2)}' /opt/iceskating/.env
+```
+
+**Expected:** 64, 96, 96 and the password length + 2 (quotes).
+
+### 3. Test the mail relay `[vps]`
+
+Port 465 outbound and the credentials, as the API will use them, without sending anything:
+
+```bash
+cd /opt/iceskating && python3 -c "
+import smtplib
+env = dict(l.strip().split('=', 1) for l in open('.env') if '=' in l and not l.startswith('#'))
+s = smtplib.SMTP_SSL(env['SMTP_HOST'], int(env['SMTP_PORT']), timeout=20)
+s.login(env['SMTP_USERNAME'], env['SMTP_PASSWORD'].strip(\"'\")); s.quit(); print('SMTP login OK')"
+```
+
+### 4. Build and start `[vps]`
+
+Always name the compose file: `docker-compose.dev.yml` (Mailpit, relaxed limits, published DB) must
+never be used here. `make up` does the same.
+
+```bash
+cd /opt/iceskating && docker compose -f docker-compose.yml up -d --build
+docker compose -f docker-compose.yml ps
+curl -s 127.0.0.1:8090/api/v1/health
+```
+
+**Expected:** `db` and `api` healthy, `game_server` up, `{"status":"ok",...}`. The API applies
+pending SQL migrations (`api/migrations/NNNN_*.sql`) at start. If the configuration is unsafe or
+incomplete (short secrets, `http` link base in production, missing SMTP settings, `MAIL_TRANSPORT=log`
+in production) the API refuses to start and its log names the variable.
+
+### 5. Caddy `[vps]`
+
+The main `/etc/caddy/Caddyfile` ends with `import sites/*`. The sudo rights of `deploy` cover
+exactly these three commands:
+
+```bash
+sudo tee /etc/caddy/sites/iceskating.caddy >/dev/null <<'EOF'
+# Ice Skating backend (stack in /opt/iceskating). TLS by this host Caddy.
+iceskating.luigipennisi.dev {
+	# Game server WebSocket: wss://iceskating.luigipennisi.dev/ws
+	handle /ws {
+		reverse_proxy 127.0.0.1:8091
+	}
+
+	# API (https://iceskating.luigipennisi.dev/api/v1/) and the email-link pages
+	handle {
+		encode zstd gzip
+		reverse_proxy 127.0.0.1:8090
+	}
+}
+EOF
+sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+```
+
+Caddy obtains the Let's Encrypt certificate on the first request. The API trusts
+`X-Forwarded-For` only from `TRUSTED_PROXIES` (loopback and the Docker ranges, which is where the
+host's Caddy reaches the published port from), so rate limits see the real client address.
+
+### 6. Verify `[local]`
+
+```bash
+curl -s https://iceskating.luigipennisi.dev/api/v1/health
+curl -s -o /dev/null -w "%{http_code}\n" -X POST https://iceskating.luigipennisi.dev/api/v1/maps/new   # 404: internal routes are not public
+```
+
+End to end with the real game client (headless, from the IceSkating repo, with a verified account):
+
+```bash
+ICE_TEST_LOGIN=<user> ICE_TEST_PASSWORD=<password> "C:\Program Files\Godot_v4.5.1\Godot_v4.5.1-stable_win64_console.exe" --headless --path srcs --script res://tests/integration/run_account_flow.gd -- --api=registry
+```
+
+**Expected:** `ACCOUNT FLOW PASSED` (registry lookup, login, refresh, auto-login, game server
+authentication over `wss://…/ws`).
+
+## Updating
+
+### API or compose changes
+
+```bash
+git -c core.autocrlf=false archive --format=tar HEAD:docker | ssh iceskating-vps 'tar -x -C /opt/iceskating'
+ssh iceskating-vps 'cd /opt/iceskating && docker compose -f docker-compose.yml up -d --build'
+```
+
+`tar -x` overwrites files but never deletes: remove files dropped from the repo by hand. `.env` is
+not in the archive and is never touched. Schema changes = a new migration file; never edit one
+that is already applied.
+
+### New game server build (e.g. after merging the networking work)
+
+1. `[local]` In the IceSkating repo, with Godot **4.5.1** headless (check first that no heavy
+   Unreal/Godot job runs):
+   ```bash
+   "C:\Program Files\Godot_v4.5.1\Godot_v4.5.1-stable_win64_console.exe" --headless --path srcs --export-release "Linux" ../build/LinuxServer/IceSkating.x86_64
+   ```
+   The worktree needs the real LFS assets (`git lfs checkout`), not pointer files.
+2. Copy `build/LinuxServer/IceSkating.x86_64` to `docker/game_server/build/` here, commit it.
+3. Deploy as above (`up -d --build` rebuilds only the changed image). Players in a match are
+   disconnected while the container restarts.
+
+If the new server changes its command-line arguments, update `game_server/start_server.sh`
+(arguments are currently read by position: `--server --websocket-port=N --max-players=N`).
+
+## Operations `[vps]`, in `/opt/iceskating`
+
+| Task | Command |
+| --- | --- |
+| Status / logs | `make status`, `make logs-api`, `make logs-server` |
+| SQL shell | `make db-shell` |
+| Backup (custom-format dump in `backups/`) | `make backup` |
+| Restore | `make restore BACKUP_FILE=backups/<file>.dump` |
+| Restart everything | `make restart` |
+
+Generated maps live in the `iceskating_game_data` volume; the DB only indexes their names, so back
+up both together (`docker run --rm -v iceskating_game_data:/d -v $PWD/backups:/b alpine tar czf /b/maps.tgz -C /d .`).
+
+Container logs are rotated by Docker (3 × 10 MB per container).
+
+## Development
+
+```bash
+cd docker && cp .env.example .env    # set NODE_ENV=development, PUBLIC_BASE_URL=http://localhost:8090, any 32+ char secrets
+make dev-up                          # API :8090, game server :8091, Mailpit UI :8025, internal API :8092, DB :5432 (loopback)
+make test                            # API tests: register -> Mailpit -> verify -> login -> refresh -> reset, internal routes
+```
+
+From Godot use `127.0.0.1` rather than `localhost` (Godot may resolve `localhost` to IPv6, the
+ports are published on IPv4 loopback only).
