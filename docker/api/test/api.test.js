@@ -236,3 +236,30 @@ test('internal routes: only on the internal listener, only with the shared secre
   const me = await api('GET', '/auth/verify', undefined, { Authorization: `Bearer ${lb.data.accessToken}` });
   assert.equal(me.data.user.bestScore, 7);
 });
+
+test('delete account: needs the token and the password, removes the user and all their data', async () => {
+  const user = await registerVerified('d');
+  const login = await api('POST', '/auth/login', { login: user.username, password: PASSWORD });
+  const other = await api('POST', '/auth/login', { login: user.email, password: PASSWORD });
+  const auth = { Authorization: `Bearer ${login.data.accessToken}` };
+  const userId = login.data.user.id;
+  const mapName = `del_${run}`;
+  const map = await internal('POST', '/maps/new', { map_name: mapName, difficulty: 5 });
+  assert.equal((await internal('POST', '/maps/user-completed', { user_id: userId, map_id: map.data.mapId, completation_strike: 1 })).status, 201);
+
+  assert.equal((await api('POST', '/auth/delete-account', { password: PASSWORD })).status, 401, 'no token');
+  assert.equal((await api('POST', '/auth/delete-account', { password: 'wrong password' }, auth)).data.code, 'invalid_credentials');
+  assert.equal((await api('POST', '/auth/delete-account', {}, auth)).status, 400, 'password required');
+  assert.equal((await api('GET', '/auth/verify', undefined, auth)).status, 200, 'still there after the refusals');
+
+  assert.equal((await api('POST', '/auth/delete-account', { password: PASSWORD }, auth)).status, 204);
+  assert.equal((await api('GET', '/auth/verify', undefined, auth)).status, 401, 'access token dead');
+  assert.equal((await api('POST', '/auth/refresh', { refreshToken: login.data.refreshToken })).status, 401, 'session revoked');
+  assert.equal((await api('POST', '/auth/refresh', { refreshToken: other.data.refreshToken })).status, 401, 'every session revoked');
+  assert.equal((await api('POST', '/auth/login', { login: user.username, password: PASSWORD })).data.code, 'invalid_credentials');
+  assert.equal((await internal('POST', '/users/max-maps-completed', { user_ids: [userId] })).data.max_maps_completed, 0, 'user row gone');
+  assert.equal((await api('POST', '/auth/delete-account', { password: PASSWORD }, auth)).status, 401, 'nothing left to delete');
+
+  // Username and email are free again.
+  assert.equal((await api('POST', '/auth/register', { ...user, lang: 'en' })).status, 201);
+});

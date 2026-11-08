@@ -1,5 +1,6 @@
 'use strict';
-// Accounts: registration with email verification, login, rotating refresh tokens, password reset.
+// Accounts: registration with email verification, login, rotating refresh tokens, password reset,
+// account deletion.
 //
 // Rules (mirroring the Game Launcher backend):
 // - passwords: Argon2id, hashed here over HTTPS; policy is length only (8-128).
@@ -324,6 +325,20 @@ function createAuth({ pool, config, mailer }) {
         log.info('Password reset', { userId });
       });
       res.json({ reset: true });
+    });
+
+    // Permanent deletion of the caller's account: a valid access token plus the password again (a
+    // stolen token alone is not enough). Completions, refresh tokens (so every session is revoked)
+    // and email links go with the row (ON DELETE CASCADE); a leftover access token stops working at
+    // once because /auth/verify finds no user. Wrong passwords count towards the failed-login limit.
+    router.post('/auth/delete-account', limits.login, requireAccessToken, async (req, res) => {
+      const pw = password(req.body, 'password');
+      const { rows } = await pool.query('SELECT password_hash FROM users WHERE id = $1', [req.userId]);
+      if (!rows[0]) throw new ApiError(401, 'invalid_token', 'Invalid token');
+      if (!(await argon2.verify(rows[0].password_hash, pw))) throw new ApiError(401, 'invalid_credentials', 'Invalid credentials');
+      await pool.query('DELETE FROM users WHERE id = $1', [req.userId]);
+      log.info('Account deleted', { userId: req.userId });
+      res.status(204).end();
     });
 
     router.get('/auth/verify', requireAccessToken, verifyHandler);

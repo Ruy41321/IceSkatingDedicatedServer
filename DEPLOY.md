@@ -133,7 +133,12 @@ ICE_TEST_LOGIN=<user> ICE_TEST_PASSWORD=<password> "C:\Program Files\Godot_v4.5.
 ```
 
 **Expected:** `ACCOUNT FLOW PASSED` (registry lookup, login, refresh, auto-login, game server
-authentication over `wss://…/ws`).
+authentication over `wss://…/ws`, a solo Career match started on the game server). Add
+`--delete-account` only for a throwaway account: it is deleted at the end.
+
+If online matches hang on "Connecting…" while authentication works, the game server was built from
+other sources than the clients: its log shows "The rpc node checksum failed". Export the server from
+the clients' commit and redeploy (below).
 
 ## Updating
 
@@ -148,7 +153,7 @@ ssh iceskating-vps 'cd /opt/iceskating && docker compose -f docker-compose.yml u
 not in the archive and is never touched. Schema changes = a new migration file; never edit one
 that is already applied.
 
-### New game server build (e.g. after merging the networking work)
+### New game server build (with every client release that changes the RPCs)
 
 1. `[local]` In the IceSkating repo, with Godot **4.5.1** headless (check first that no heavy
    Unreal/Godot job runs):
