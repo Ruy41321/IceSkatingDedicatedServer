@@ -170,6 +170,16 @@ If the new server changes its command-line arguments, update `game_server/start_
 
 ## Operations `[vps]`, in `/opt/iceskating`
 
+`make` is not installed on the VPS: run the command behind each target (see `Makefile`), for example
+`docker compose -f docker-compose.yml ps` for the status and, for a backup:
+
+```bash
+docker compose -f docker-compose.yml exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > backups/iceskating_$(date +%Y%m%d_%H%M%S).dump
+```
+
+The first build after a base image update can take several minutes in `apt-get`: do not interrupt it, the old
+containers keep running until the new ones are ready.
+
 | Task | Command |
 | --- | --- |
 | Status / logs | `make status`, `make logs-api`, `make logs-server` |
