@@ -34,6 +34,10 @@ async function call(method, url, body, headers = {}) {
 const api = (method, path, body, headers) => call(method, API + path, body, headers);
 const internal = (method, path, body) => call(method, INTERNAL + path, body, { 'X-Internal-Token': INTERNAL_SECRET });
 
+const newMap = (map_name, fields) => internal('POST', '/maps/new', {
+  map_name, difficulty: 5, min_moves: 31, grid: 'MMMMM\nMIGEM\nMMMMM', ...fields,
+});
+
 async function mailsTo(address) {
   const r = await call('GET', `${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:"${address}"`)}`);
   return r.data.messages || [];
@@ -203,7 +207,7 @@ test('resend verification: new link works, old one dies, at most 3 mails per rec
 test('internal routes: only on the internal listener, only with the shared secret', async () => {
   assert.ok(INTERNAL_SECRET, 'INTERNAL_API_SECRET must be set for this test');
   assert.equal((await api('POST', '/maps/new', { map_name: 'x', difficulty: 1 })).status, 404, 'not on the public listener');
-  assert.equal((await call('POST', `${INTERNAL}/maps/new`, { map_name: 'abc', difficulty: 1 })).status, 401, 'no secret');
+  assert.equal((await call('POST', `${INTERNAL}/maps/new`, { map_name: 'abc' })).status, 401, 'no secret');
   assert.equal((await call('GET', `${INTERNAL}/auth/verify`, undefined, { 'X-Internal-Token': 'wrong' })).status, 401, 'wrong secret');
 
   const a = await registerVerified('g');
@@ -220,14 +224,16 @@ test('internal routes: only on the internal listener, only with the shared secre
   assert.equal(verify.data.user.username, a.username);
 
   const mapName = `map_${run}`;
-  const created = await internal('POST', '/maps/new', { map_name: mapName, difficulty: 5 });
+  const created = await newMap(mapName);
   assert.equal(created.status, 201);
-  assert.equal((await internal('POST', '/maps/new', { map_name: mapName, difficulty: 5 })).status, 409);
+  assert.equal((await newMap(mapName)).status, 409);
+  assert.equal((await newMap(`bad_${run}`, { grid: 'MMM\nMXM' })).status, 400, 'unknown tile');
+  assert.equal((await newMap(`bad_${run}`, { min_moves: 0 })).status, 400);
   const mapId = created.data.mapId;
 
-  const found = await internal('GET', `/maps/first-uncompleted?difficulty=5&user_id1=${idA}&user_id2=${idB}`);
+  const found = await internal('GET', `/maps/uncompleted?difficulty=5&user_id1=${idA}&user_id2=${idB}`);
   assert.equal(found.status, 200);
-  assert.ok(found.data.mapId <= mapId);
+  assert.match(found.data.grid, /^M+\n/);
 
   assert.equal((await internal('POST', '/maps/update-stats', { map_name: mapName, incr_played: true, incr_completed: false })).status, 200);
   assert.equal((await internal('POST', '/maps/update-stats', { map_name: mapName, incr_played: false, incr_completed: false })).status, 400);
@@ -252,6 +258,48 @@ test('internal routes: only on the internal listener, only with the shared secre
   assert.equal(me.data.user.bestScore, 7);
 });
 
+test('maps: new for both players, growing with the target, varied; the reserve counts the ones nobody completed', async () => {
+  const [a, b, c] = await Promise.all(['i', 'j', 'k'].map(async (prefix) => {
+    const user = await registerVerified(prefix);
+    return (await api('POST', '/auth/login', { login: user.username, password: PASSWORD })).data.user.id;
+  }));
+  // Values no generated map has, so that maps already in the database are never the closest ones.
+  const low = 400;
+  const high = 600;
+  const ids = {};
+  for (const base of [low, high]) {
+    ids[base] = [];
+    for (let i = 0; i < 5; i++) {
+      const map = await newMap(`t${base + i}_${run}`, { difficulty: 3, min_moves: base });
+      ids[base].push(map.data.mapId);
+    }
+  }
+  const reserve = async () => (await internal('GET', '/maps/reserve')).data.reserve;
+  const pick = async (target, one, two) =>
+    (await internal('GET', `/maps/uncompleted?difficulty=3&user_id1=${one}&user_id2=${two}&target_moves=${target}`)).data.mapId;
+  const complete = (user_id, map_id) => internal('POST', '/maps/user-completed', { user_id, map_id, completation_strike: 0 });
+
+  const picked = new Set();
+  for (let i = 0; i < 40; i++) picked.add(await pick(high, a, b));
+  assert.ok([...picked].every((id) => ids[high].includes(id)), 'only the closest to the target');
+  assert.ok(picked.size > 1, 'not always the same one');
+  assert.ok(ids[low].includes(await pick(low, a, b)));
+
+  const before = await reserve();
+  assert.equal(before.length, 5);
+  // a and b completed different maps: together they only get the ones left
+  await complete(a, ids[high][0]);
+  await complete(b, ids[high][1]);
+  await complete(a, ids[high][1]);
+  assert.equal((await reserve())[2], before[2] - 2, 'a map completed twice leaves the reserve once');
+  for (let i = 0; i < 20; i++) assert.ok(!ids[high].slice(0, 2).includes(await pick(high, a, b)));
+  const forC = new Set();
+  for (let i = 0; i < 60; i++) forC.add(await pick(high, c, c));
+  assert.ok(forC.has(ids[high][0]) || forC.has(ids[high][1]), 'still new for somebody else');
+  // Out of the way of the next runs: nobody gets these maps again in the development database
+  for (const id of [...ids[low], ...ids[high]]) await complete(c, id);
+});
+
 test('delete account: needs the token and the password, removes the user and all their data', async () => {
   const user = await registerVerified('d');
   const login = await api('POST', '/auth/login', { login: user.username, password: PASSWORD });
@@ -259,7 +307,7 @@ test('delete account: needs the token and the password, removes the user and all
   const auth = { Authorization: `Bearer ${login.data.accessToken}` };
   const userId = login.data.user.id;
   const mapName = `del_${run}`;
-  const map = await internal('POST', '/maps/new', { map_name: mapName, difficulty: 5 });
+  const map = await newMap(mapName);
   assert.equal((await internal('POST', '/maps/user-completed', { user_id: userId, map_id: map.data.mapId, completation_strike: 1 })).status, 201);
 
   assert.equal((await api('POST', '/auth/delete-account', { password: PASSWORD })).status, 401, 'no token');

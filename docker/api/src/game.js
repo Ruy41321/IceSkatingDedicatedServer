@@ -74,29 +74,51 @@ async function recordCompletion(pool, body, countsAsCareer) {
   });
 }
 
+// Rows of tiles separated by newlines, as the game writes them (GlobalVariables.tile_mapping).
+const GRID = { max: 4096, pattern: /^[MGTIEDB1-4]+(\n[MGTIEDB1-4]+)+$/ };
+
 // Internal routes (game server only), mounted under /api/v1 on the internal listener.
 function registerInternal(router, pool) {
-  router.get('/maps/first-uncompleted', async (req, res) => {
+  // A map completed by neither user. With target_moves (Career) one of the 5 whose minimum moves are
+  // closest to it, so that two players do not get the same sequence; without it (Ranked) any of them.
+  router.get('/maps/uncompleted', async (req, res) => {
     const difficulty = int(req.query.difficulty, 'difficulty', { min: 1, max: 5 });
     const userId1 = int(req.query.user_id1, 'user_id1', ID);
     const userId2 = int(req.query.user_id2, 'user_id2', ID);
+    const targetMoves = req.query.target_moves === undefined ? null : int(req.query.target_moves, 'target_moves', { min: 1, max: 1000 });
     const { rows } = await pool.query(
-      `SELECT m.id, m.map_name FROM maps m
-        WHERE m.difficulty = $1
-          AND NOT EXISTS (SELECT 1 FROM user_completed_maps c WHERE c.map_id = m.id AND c.user_id IN ($2, $3))
-        ORDER BY m.id LIMIT 1`,
-      [difficulty, userId1, userId2],
+      `SELECT id, map_name, grid FROM (
+         SELECT m.id, m.map_name, m.grid FROM maps m
+          WHERE m.difficulty = $1 AND m.grid IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM user_completed_maps c WHERE c.map_id = m.id AND c.user_id IN ($2, $3))
+          ORDER BY abs(m.min_moves - $4::int), random() LIMIT 5
+       ) closest ORDER BY random() LIMIT 1`,
+      [difficulty, userId1, userId2, targetMoves],
     );
     if (rows.length === 0) throw new ApiError(404, 'map_not_found', 'No map found');
-    res.json({ mapName: rows[0].map_name, mapId: rows[0].id });
+    res.json({ mapName: rows[0].map_name, mapId: rows[0].id, grid: rows[0].grid });
+  });
+
+  // Maps nobody has completed, for difficulty 1 to 5: they are new for any pair of players.
+  router.get('/maps/reserve', async (req, res) => {
+    const { rows } = await pool.query(
+      `SELECT count(m.id)::int AS ready FROM generate_series(1, 5) AS level
+         LEFT JOIN maps m ON m.difficulty = level AND m.grid IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM user_completed_maps c WHERE c.map_id = m.id)
+        GROUP BY level ORDER BY level`,
+    );
+    res.json({ reserve: rows.map((row) => row.ready) });
   });
 
   router.post('/maps/new', async (req, res) => {
     const mapName = str(req.body, 'map_name', { min: 3, max: 100 });
     const difficulty = int(req.body.difficulty, 'difficulty', { min: 1, max: 5 });
+    const minMoves = int(req.body.min_moves, 'min_moves', { min: 1, max: 1000 });
+    const grid = str(req.body, 'grid', GRID);
     const { rows } = await pool.query(
-      'INSERT INTO maps (map_name, difficulty) VALUES ($1, $2) ON CONFLICT (map_name) DO NOTHING RETURNING id',
-      [mapName, difficulty],
+      `INSERT INTO maps (map_name, difficulty, min_moves, grid) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (map_name) DO NOTHING RETURNING id`,
+      [mapName, difficulty, minMoves, grid],
     );
     if (rows.length === 0) throw new ApiError(409, 'map_exists', 'A map with this name already exists');
     log.info('Map created', { mapId: rows[0].id, mapName, difficulty });

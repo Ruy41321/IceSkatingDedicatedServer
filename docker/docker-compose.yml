@@ -89,7 +89,7 @@ services:
     ports:
       - "127.0.0.1:${GAME_HOST_PORT:-8091}:7001"
     volumes:
-      # Godot user:// (generated .map files and server settings): keep it, the DB indexes these files.
+      # Godot user://: settings, logs, and the .map files from before migration 0002.
       - "game_data:/home/gameserver/.local/share/godot/app_userdata/Ice Skating"
     depends_on:
       api:

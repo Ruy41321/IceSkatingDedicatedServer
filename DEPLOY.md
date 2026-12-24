@@ -188,8 +188,10 @@ containers keep running until the new ones are ready.
 | Restore | `make restore BACKUP_FILE=backups/<file>.dump` |
 | Restart everything | `make restart` |
 
-Generated maps live in the `iceskating_game_data` volume; the DB only indexes their names, so back
-up both together (`docker run --rm -v iceskating_game_data:/d -v $PWD/backups:/b alpine tar czf /b/maps.tgz -C /d .`).
+Generated maps are in the database (column `maps.grid`), so its backup is complete. The `iceskating_game_data`
+volume only holds settings, logs and the map files from before migration 0002. **Once**, right after the deploy
+that applies that migration, run `bash import_map_files.sh` to copy those files into the database: until then
+the old maps are not handed out (new ones are generated).
 
 Container logs are rotated by Docker (3 × 10 MB per container).
 
