@@ -207,6 +207,19 @@ volume only holds settings, logs and the map files from before migration 0002. *
 that applies that migration, run `bash import_map_files.sh` to copy those files into the database: until then
 the old maps are not handed out (new ones are generated).
 
+### Backup retention
+
+Database dumps are kept for **30 days at most**, as the privacy policy states. `prune_backups.sh` deletes the older
+`backups/*.dump` and nothing else; the cron of `deploy` runs it every day, also when no new backup is made.
+**Once**, after the deploy that brings the script to `/opt/iceskating` (it can be repeated: the entry is replaced):
+
+```bash
+bash /opt/iceskating/prune_backups.sh && (crontab -l 2>/dev/null | grep -v prune_backups.sh; echo '17 4 * * * bash /opt/iceskating/prune_backups.sh 2>&1 | logger -t iceskating-backups') | crontab - && crontab -l
+```
+
+**Expected:** the names of the dumps deleted now, if any, then the `17 4 * * *` line. Later runs are in
+`journalctl -t iceskating-backups`. Dumps copied elsewhere (another folder, a PC) must be deleted by hand within the same term.
+
 Container logs are rotated by Docker (3 × 10 MB per container).
 
 ## Development

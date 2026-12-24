@@ -10,6 +10,7 @@ docker/
 ├── docker-compose.dev.yml   development overlay: Mailpit, relaxed limits, published DB/internal API
 ├── .env.example             configuration (copy to .env)
 ├── Makefile                 up/down/logs/backup/restore, dev-up, test
+├── prune_backups.sh         daily cron on the VPS: database backups last 30 days at most
 ├── api/                     Node 22 API (Express 5, pg, argon2, nodemailer)
 │   ├── src/                 server.js (two listeners), auth.js, game.js, mailer.js, config.js, db.js
 │   ├── migrations/          versioned SQL migrations, applied at start
