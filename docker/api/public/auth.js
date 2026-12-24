@@ -38,17 +38,85 @@
       failed: 'Qualcosa è andato storto, riprova tra poco.',
       working: 'Attendere...',
     },
+    es: {
+      verifyIntro: 'Pulsa el botón para confirmar tu dirección de correo.',
+      verifyButton: 'Confirmar correo',
+      verifyDone: 'Correo confirmado. Ya puedes iniciar sesión desde el juego.',
+      resetIntro: 'Elige una contraseña nueva (al menos 8 caracteres).',
+      newPassword: 'Contraseña nueva',
+      confirmPassword: 'Repite la contraseña nueva',
+      resetButton: 'Guardar contraseña',
+      resetDone: 'Contraseña cambiada. Ya puedes iniciar sesión desde el juego con la nueva.',
+      mismatch: 'Las dos contraseñas no coinciden.',
+      tooShort: 'La contraseña debe tener al menos 8 caracteres.',
+      invalidLink: 'Este enlace no es válido o ha caducado. Pide uno nuevo desde el juego.',
+      missingToken: 'Este enlace está incompleto: ábrelo de nuevo desde el correo.',
+      rateLimited: 'Demasiados intentos, vuelve a probar más tarde.',
+      failed: 'Algo ha salido mal, vuelve a probar en un momento.',
+      working: 'Espera...',
+    },
+    fr: {
+      verifyIntro: 'Appuie sur le bouton pour confirmer ton adresse e-mail.',
+      verifyButton: "Confirmer l'e-mail",
+      verifyDone: 'E-mail confirmé. Tu peux maintenant te connecter depuis le jeu.',
+      resetIntro: 'Choisis un nouveau mot de passe (au moins 8 caractères).',
+      newPassword: 'Nouveau mot de passe',
+      confirmPassword: 'Répète le nouveau mot de passe',
+      resetButton: 'Enregistrer le mot de passe',
+      resetDone: 'Mot de passe changé. Tu peux maintenant te connecter depuis le jeu avec le nouveau.',
+      mismatch: 'Les deux mots de passe ne correspondent pas.',
+      tooShort: 'Le mot de passe doit avoir au moins 8 caractères.',
+      invalidLink: "Ce lien n'est pas valide ou a expiré. Demandes-en un nouveau depuis le jeu.",
+      missingToken: "Ce lien est incomplet : ouvre-le à nouveau depuis l'e-mail.",
+      rateLimited: 'Trop de tentatives, réessaie plus tard.',
+      failed: 'Un problème est survenu, réessaie dans un instant.',
+      working: 'Patiente...',
+    },
+    de: {
+      verifyIntro: 'Drücke auf die Schaltfläche, um deine E-Mail-Adresse zu bestätigen.',
+      verifyButton: 'E-Mail bestätigen',
+      verifyDone: 'E-Mail bestätigt. Du kannst dich jetzt im Spiel anmelden.',
+      resetIntro: 'Wähle ein neues Passwort (mindestens 8 Zeichen).',
+      newPassword: 'Neues Passwort',
+      confirmPassword: 'Neues Passwort wiederholen',
+      resetButton: 'Passwort speichern',
+      resetDone: 'Passwort geändert. Du kannst dich jetzt im Spiel mit dem neuen Passwort anmelden.',
+      mismatch: 'Die beiden Passwörter stimmen nicht überein.',
+      tooShort: 'Das Passwort muss mindestens 8 Zeichen lang sein.',
+      invalidLink: 'Dieser Link ist ungültig oder abgelaufen. Fordere im Spiel einen neuen an.',
+      missingToken: 'Dieser Link ist unvollständig: Öffne ihn noch einmal aus der E-Mail.',
+      rateLimited: 'Zu viele Versuche, versuche es später noch einmal.',
+      failed: 'Etwas ist schiefgelaufen, versuche es gleich noch einmal.',
+      working: 'Bitte warten...',
+    },
+    pt_BR: {
+      verifyIntro: 'Aperte o botão para confirmar seu endereço de e-mail.',
+      verifyButton: 'Confirmar e-mail',
+      verifyDone: 'E-mail confirmado. Agora você pode entrar pelo jogo.',
+      resetIntro: 'Escolha uma nova senha (pelo menos 8 caracteres).',
+      newPassword: 'Nova senha',
+      confirmPassword: 'Repita a nova senha',
+      resetButton: 'Salvar senha',
+      resetDone: 'Senha alterada. Agora você pode entrar pelo jogo com a nova senha.',
+      mismatch: 'As duas senhas não são iguais.',
+      tooShort: 'A senha deve ter pelo menos 8 caracteres.',
+      invalidLink: 'Este link não é válido ou expirou. Peça um novo pelo jogo.',
+      missingToken: 'Este link está incompleto: abra-o de novo pelo e-mail.',
+      rateLimited: 'Muitas tentativas, tente de novo mais tarde.',
+      failed: 'Algo deu errado, tente de novo daqui a pouco.',
+      working: 'Aguarde...',
+    },
   };
 
   const params = new URLSearchParams(window.location.search);
-  const lang = params.get('lang') === 'it' ? 'it' : 'en';
+  const lang = Object.hasOwn(TEXTS, params.get('lang')) ? params.get('lang') : 'en';
   const t = TEXTS[lang];
   const token = params.get('token') || '';
   const page = document.body.dataset.page;
   const button = document.getElementById('submit');
   const status = document.getElementById('status');
 
-  document.documentElement.lang = lang;
+  document.documentElement.lang = lang.replace('_', '-');
   document.querySelectorAll('[data-text]').forEach((el) => { el.textContent = t[el.dataset.text]; });
   document.querySelectorAll('[data-placeholder]').forEach((el) => { el.placeholder = t[el.dataset.placeholder]; });
 

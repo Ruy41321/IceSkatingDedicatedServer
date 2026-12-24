@@ -5,6 +5,7 @@
 const nodemailer = require('nodemailer');
 const log = require('./log');
 
+// Same languages as the game (LocalizationManager) and public/auth.js; anything else gets English.
 const TEXTS = {
   en: {
     verifySubject: 'Confirm your Ice Skating account',
@@ -28,10 +29,54 @@ const TEXTS = {
       `Per sceglierne una nuova apri:\n\n${link}\n\nIl link scade tra ${minutes} minuti e funziona una sola volta. ` +
       `Se non l'hai chiesto tu, ignora questo messaggio: la password non cambia.\n`,
   },
+  es: {
+    verifySubject: 'Confirma tu cuenta de Ice Skating',
+    verifyBody: (username, link, hours) =>
+      `Hola, ${username}:\n\nconfirma tu dirección de correo para activar tu cuenta de Ice Skating:\n\n${link}\n\n` +
+      `El enlace caduca en ${hours} horas. Si no has creado esta cuenta, ignora este mensaje.\n`,
+    resetSubject: 'Restablece tu contraseña de Ice Skating',
+    resetBody: (username, link, minutes) =>
+      `Hola, ${username}:\n\nalguien ha pedido restablecer la contraseña de tu cuenta de Ice Skating. ` +
+      `Para elegir una nueva, abre:\n\n${link}\n\nEl enlace caduca en ${minutes} minutos y funciona una sola vez. ` +
+      `Si no lo has pedido tú, ignora este mensaje: tu contraseña no cambia.\n`,
+  },
+  fr: {
+    verifySubject: 'Confirme ton compte Ice Skating',
+    verifyBody: (username, link, hours) =>
+      `Bonjour ${username},\n\nconfirme ton adresse e-mail pour activer ton compte Ice Skating :\n\n${link}\n\n` +
+      `Le lien expire dans ${hours} heures. Si tu n'as pas créé ce compte, ignore ce message.\n`,
+    resetSubject: 'Réinitialise ton mot de passe Ice Skating',
+    resetBody: (username, link, minutes) =>
+      `Bonjour ${username},\n\nquelqu'un a demandé à réinitialiser le mot de passe de ton compte Ice Skating. ` +
+      `Pour en choisir un nouveau, ouvre :\n\n${link}\n\nLe lien expire dans ${minutes} minutes et ne fonctionne qu'une fois. ` +
+      `Si ce n'est pas toi, ignore ce message : ton mot de passe ne change pas.\n`,
+  },
+  de: {
+    verifySubject: 'Bestätige dein Ice-Skating-Konto',
+    verifyBody: (username, link, hours) =>
+      `Hallo ${username},\n\nbestätige deine E-Mail-Adresse, um dein Ice-Skating-Konto zu aktivieren:\n\n${link}\n\n` +
+      `Der Link läuft in ${hours} Stunden ab. Wenn du dieses Konto nicht erstellt hast, ignoriere diese Nachricht.\n`,
+    resetSubject: 'Setze dein Ice-Skating-Passwort zurück',
+    resetBody: (username, link, minutes) =>
+      `Hallo ${username},\n\njemand möchte das Passwort deines Ice-Skating-Kontos zurücksetzen. ` +
+      `Um ein neues zu wählen, öffne:\n\n${link}\n\nDer Link läuft in ${minutes} Minuten ab und funktioniert nur einmal. ` +
+      `Wenn du das nicht warst, ignoriere diese Nachricht: Dein Passwort bleibt unverändert.\n`,
+  },
+  pt_BR: {
+    verifySubject: 'Confirme sua conta do Ice Skating',
+    verifyBody: (username, link, hours) =>
+      `Olá, ${username}!\n\nConfirme seu endereço de e-mail para ativar sua conta do Ice Skating:\n\n${link}\n\n` +
+      `O link expira em ${hours} horas. Se você não criou esta conta, ignore esta mensagem.\n`,
+    resetSubject: 'Redefina sua senha do Ice Skating',
+    resetBody: (username, link, minutes) =>
+      `Olá, ${username}!\n\nAlguém pediu para redefinir a senha da sua conta do Ice Skating. ` +
+      `Para escolher uma nova, abra:\n\n${link}\n\nO link expira em ${minutes} minutos e funciona uma única vez. ` +
+      `Se não foi você, ignore esta mensagem: sua senha não muda.\n`,
+  },
 };
 
 function language(lang) {
-  return lang === 'it' ? 'it' : 'en';
+  return typeof lang === 'string' && Object.hasOwn(TEXTS, lang) ? lang : 'en';
 }
 
 function createMailer(config) {

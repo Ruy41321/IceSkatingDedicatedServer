@@ -140,6 +140,21 @@ test('register -> verification email -> verify -> login -> refresh -> logout', a
   assert.equal((await api('POST', '/auth/refresh', { refreshToken: byEmail.data.refreshToken })).status, 401);
 });
 
+test('emails and their pages speak the language of the game', async () => {
+  const subjects = { it: /Conferma/, en: /Confirm your/, es: /Confirma tu/, fr: /Confirme ton/, de: /Bestätige/, pt_BR: /Confirme sua/, constructor: /Confirm your/ };
+  const page = (await call('GET', `${ORIGIN}/auth-ui/auth.js`)).data.text;
+  let n = 0;
+  for (const [lang, subject] of Object.entries(subjects)) {
+    const user = newUser(`l${n++}`);
+    assert.equal((await api('POST', '/auth/register', { ...user, lang })).status, 201);
+    const mail = await linkToken(user.email.toLowerCase());
+    assert.match(mail.subject, subject, lang);
+    const expected = lang === 'constructor' ? 'en' : lang; // Unknown languages get English
+    assert.equal(new URL(mail.url).searchParams.get('lang'), expected);
+    assert.match(page, new RegExp(`^ {4}${expected}: \\{`, 'm'), `auth.js has the texts in ${expected}`);
+  }
+});
+
 test('password reset: always 202, single-use link, revokes sessions', async () => {
   const user = await registerVerified('r');
   const email = user.email.toLowerCase();
