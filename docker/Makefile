@@ -61,4 +61,6 @@ dev-logs:
 
 # Needs the dev stack running ("make dev-up") and Node 22+ on the host.
 test:
-	cd api && npm ci --no-audit --no-fund && INTERNAL_API_SECRET=$$(grep '^INTERNAL_API_SECRET=' ../.env | cut -d= -f2-) npm test
+	cd api && npm ci --no-audit --no-fund && \
+	INTERNAL_API_SECRET=$$(grep '^INTERNAL_API_SECRET=' ../.env | cut -d= -f2-) \
+	POSTGRES_PASSWORD=$$(grep '^POSTGRES_PASSWORD=' ../.env | cut -d= -f2-) npm test

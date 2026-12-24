@@ -2,7 +2,7 @@
 // Ice Skating API: one process, two listeners.
 //
 // - Public listener (PUBLIC_PORT, published on the host's loopback and reached through Caddy):
-//   accounts, leaderboards, the email-link pages.
+//   accounts, leaderboards, the email-link pages, the privacy policy and the EULA.
 // - Internal listener (INTERNAL_PORT, never published, reachable only on the Docker network):
 //   the game server's routes. Every request must also carry X-Internal-Token = INTERNAL_API_SECRET,
 //   so being on the Docker network alone is not enough to write to the database.
@@ -59,6 +59,8 @@ function createPublicApp({ config, pool, auth }) {
   };
   app.get('/verify-email', page('verify-email.html'));
   app.get('/password-reset', page('password-reset.html'));
+  app.get('/privacy', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'privacy.html')));
+  app.get('/eula', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'eula.html')));
   app.use('/auth-ui', express.static(PUBLIC_DIR, { index: false, maxAge: '1h' }));
 
   const api = express.Router();

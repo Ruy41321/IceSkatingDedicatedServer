@@ -13,7 +13,7 @@ docker/
 ├── api/                     Node 22 API (Express 5, pg, argon2, nodemailer)
 │   ├── src/                 server.js (two listeners), auth.js, game.js, mailer.js, config.js, db.js
 │   ├── migrations/          versioned SQL migrations, applied at start
-│   ├── public/              landing pages of the email links
+│   ├── public/              landing pages of the email links, privacy policy and EULA
 │   └── test/                end-to-end API tests (node --test) against the dev stack
 └── game_server/             headless Godot 4.5.1 server image (built by build_server.sh, not in git)
 ```
@@ -32,6 +32,12 @@ Username + email + password; the email must be confirmed through an emailed link
 login; password reset by email; Argon2id hashes; 15-minute access tokens (JWT) and rotating refresh
 tokens with reuse detection; only SHA-256 of tokens stored. Details of every route and rule are in
 the game repository, `Documentation/06_Backend.md`.
+
+## Privacy policy and EULA
+
+`/privacy` and `/eula`, in Italian (prevailing) and English: `docker/api/public/privacy.html` and `eula.html`. Every
+account needs their acceptance; its version and time are stored in `users`. When a text changes, update version and date
+in both languages, `data-version` in both pages and `TERMS_VERSION` in `docker/api/src/auth.js`.
 
 ## Development
 

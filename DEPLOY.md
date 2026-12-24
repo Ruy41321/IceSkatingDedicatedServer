@@ -112,7 +112,7 @@ iceskating.luigipennisi.dev {
 		reverse_proxy 127.0.0.1:8091
 	}
 
-	# API (https://iceskating.luigipennisi.dev/api/v1/) and the email-link pages
+	# API (https://iceskating.luigipennisi.dev/api/v1/), the email-link pages, /privacy and /eula
 	handle {
 		encode zstd gzip
 		reverse_proxy 127.0.0.1:8090
@@ -130,6 +130,7 @@ host's Caddy reaches the published port from), so rate limits see the real clien
 
 ```bash
 curl -s https://iceskating.luigipennisi.dev/api/v1/health
+curl -s -o /dev/null -w "%{http_code}\n" https://iceskating.luigipennisi.dev/privacy   # 200, and the same for /eula
 curl -s -o /dev/null -w "%{http_code}\n" -X POST https://iceskating.luigipennisi.dev/api/v1/maps/new   # 404: internal routes are not public
 ```
 
@@ -166,6 +167,9 @@ game server from outside. It stops before touching anything if there are uncommi
 - Redeploy with every client release that changes the RPCs.
 - `tar -x` overwrites files but never deletes: remove files dropped from the repo by hand. `.env` is not sent and is
   never touched. Schema changes = a new migration file; never edit one that is already applied.
+
+The privacy policy describes this setup: Caddy without an access log, log rotation by size, the providers used, the
+backups. Check it before changing any of them, and set its date to the day it goes online for the first time.
 
 **Going back** to the version before the last deploy (its images are kept as `:previous`):
 

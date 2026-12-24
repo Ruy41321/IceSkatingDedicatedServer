@@ -4,11 +4,12 @@
 // captured emails exactly as a person would.
 //
 //   make dev-up && make test
-//   (env: API_URL, INTERNAL_URL, MAILPIT_URL, INTERNAL_API_SECRET)
+//   (env: API_URL, INTERNAL_URL, MAILPIT_URL, INTERNAL_API_SECRET, POSTGRES_PASSWORD)
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const { Client } = require('pg');
 
 const API = process.env.API_URL || 'http://localhost:8090/api/v1';
 const ORIGIN = new URL(API).origin;
@@ -60,7 +61,7 @@ async function linkToken(address, n = 1) {
 }
 
 function newUser(tag) {
-  return { username: `t${run}${tag}`, email: `T${run}${tag}@Example.test`, password: PASSWORD };
+  return { username: `t${run}${tag}`, email: `T${run}${tag}@Example.test`, password: PASSWORD, acceptTerms: true };
 }
 
 async function registerVerified(tag) {
@@ -142,6 +143,70 @@ test('register -> verification email -> verify -> login -> refresh -> logout', a
   // The other login (by email) is a separate family and still works; logout ends it.
   assert.equal((await api('POST', '/auth/logout', { refreshToken: byEmail.data.refreshToken })).status, 204);
   assert.equal((await api('POST', '/auth/refresh', { refreshToken: byEmail.data.refreshToken })).status, 401);
+});
+
+// The acceptance is not returned by any route: read from the database, as whoever has to prove it would.
+async function storedTerms(username) {
+  const db = new Client({ host: '127.0.0.1', user: 'iceskating', database: 'iceskating', password: process.env.POSTGRES_PASSWORD });
+  await db.connect();
+  try {
+    const { rows } = await db.query('SELECT terms_version, terms_accepted_at FROM users WHERE username = $1', [username]);
+    return rows[0];
+  } finally {
+    await db.end();
+  }
+}
+
+const pageVersion = async (page) => /data-version="([^"]+)"/.exec(await (await fetch(`${ORIGIN}/${page}`)).text())[1];
+
+test('registration stores the version of the published EULA and privacy policy, and when they were accepted', async () => {
+  const user = newUser('t');
+  for (const acceptTerms of [false, 'true', null]) {
+    const refused = await api('POST', '/auth/register', { ...user, acceptTerms });
+    assert.deepEqual([refused.status, refused.data.code], [403, 'terms_required']);
+  }
+  const before = Date.now();
+  assert.equal((await api('POST', '/auth/register', user)).status, 201, 'nothing was created by the refusals');
+  const stored = await storedTerms(user.username);
+  assert.equal(stored.terms_version, await pageVersion('eula'));
+  assert.equal(stored.terms_version, await pageVersion('privacy'));
+  assert.ok(Math.abs(stored.terms_accepted_at - before) < 60000);
+});
+
+test('older games do not send the acceptance: the page of the emailed link asks for it', async () => {
+  const { acceptTerms, ...user } = newUser('o');
+  const email = user.email.toLowerCase();
+  assert.equal((await api('POST', '/auth/register', user)).status, 201);
+  assert.equal((await storedTerms(user.username)).terms_version, null);
+
+  const { token } = await linkToken(email);
+  for (const body of [{ token }, { token, acceptTerms: false }]) {
+    assert.equal((await api('POST', '/auth/verify-email', body)).data.code, 'terms_required');
+  }
+  // A password reset confirms the email too: it is no way around.
+  await api('POST', '/auth/password-reset/request', { login: email });
+  const reset = await linkToken(email, 2);
+  const newPassword = 'a brand new password';
+  assert.equal((await api('POST', '/auth/password-reset/confirm', { token: reset.token, newPassword })).data.code, 'terms_required');
+  assert.equal((await api('POST', '/auth/login', { login: email, password: PASSWORD })).data.code, 'email_not_verified', 'still not active, password unchanged');
+
+  assert.equal((await api('POST', '/auth/verify-email', { token, acceptTerms: true })).status, 200, 'the link was not used up');
+  assert.equal((await storedTerms(user.username)).terms_version, await pageVersion('eula'));
+  assert.equal((await api('POST', '/auth/login', { login: email, password: PASSWORD })).status, 200);
+  assert.equal((await api('POST', '/auth/password-reset/confirm', { token: reset.token, newPassword })).status, 200, 'asked only once');
+});
+
+test('privacy policy and EULA are public, in Italian and English', async () => {
+  for (const [page, title] of [['privacy', 'Informativa sulla privacy'], ['eula', 'Contratto di licenza']]) {
+    const response = await fetch(`${ORIGIN}/${page}`);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-security-policy'), /script-src 'self'/);
+    const html = await response.text();
+    assert.ok(html.includes(title));
+    assert.ok(html.includes('<article lang="it">') && html.includes('<article lang="en">'));
+    assert.doesNotMatch(html, /<script>|<style|style="/, 'nothing inline: the CSP would block it');
+    for (const [, asset] of html.matchAll(/(?:href|src)="(\/auth-ui\/[^"]+)"/g)) assert.equal((await fetch(ORIGIN + asset)).status, 200, asset);
+  }
 });
 
 test('emails and their pages speak the language of the game', async () => {

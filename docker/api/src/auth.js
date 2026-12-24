@@ -12,6 +12,9 @@
 // - no account enumeration except registration (409 on taken username/email, deliberately):
 //   login answers the same for unknown user and wrong password (with a dummy hash for timing),
 //   reset request and resend always answer 202 and send nothing when there is nothing to send.
+// - terms: no account becomes active without "at least 14 years old, EULA accepted, privacy policy
+//   read" (acceptTerms). The game asks at registration; accounts created by older games, which do not
+//   send the field, are asked on the page of the emailed link.
 
 const crypto = require('node:crypto');
 const argon2 = require('argon2');
@@ -28,6 +31,8 @@ const PASSWORD_MAX = 128; // bounded so a huge "password" cannot become an Argon
 
 // OWASP minimum for Argon2id (19 MiB, 2 passes): cheap enough for a small shared VPS.
 const ARGON2_OPTIONS = { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 };
+// Version of public/eula.html and public/privacy.html (their data-version): change them together.
+const TERMS_VERSION = '1.0';
 const JWT_ISSUER = 'iceskating-api';
 const JWT_AUDIENCE = 'iceskating';
 
@@ -151,6 +156,20 @@ function createAuth({ pool, config, mailer }) {
     return rows[0].user_id;
   }
 
+  const termsRequired = () => new ApiError(403, 'terms_required', 'The EULA must be accepted and the privacy policy read');
+
+  // Confirms the email of the account, which makes it active: the terms must have been accepted at
+  // registration or now. When refused the caller's transaction rolls back, so the link stays valid.
+  async function confirmEmail(db, userId, acceptTerms) {
+    const { rows } = await db.query('SELECT email_verified_at, terms_version FROM users WHERE id = $1 FOR UPDATE', [userId]);
+    if (rows[0].email_verified_at) return;
+    if (!rows[0].terms_version) {
+      if (acceptTerms !== true) throw termsRequired();
+      await db.query('UPDATE users SET terms_version = $1, terms_accepted_at = now() WHERE id = $2', [TERMS_VERSION, userId]);
+    }
+    await db.query('UPDATE users SET email_verified_at = now() WHERE id = $1', [userId]);
+  }
+
   // Sends without awaiting: the answer must not depend (even in timing) on whether a mail is sent.
   function sendInBackground(what, promise) {
     promise.catch((err) => log.error(`Sending ${what} failed`, { err }));
@@ -189,14 +208,17 @@ function createAuth({ pool, config, mailer }) {
       const email = str(req.body, 'email', { min: 3, max: 254, pattern: EMAIL_PATTERN }).toLowerCase();
       const pw = password(req.body, 'password');
       const lang = req.body.lang;
+      const { acceptTerms } = req.body;
+      if (acceptTerms !== undefined && acceptTerms !== true) throw termsRequired();
       const hash = await argon2.hash(pw, ARGON2_OPTIONS);
 
       let created;
       try {
         created = await transaction(pool, async (db) => {
           const { rows } = await db.query(
-            'INSERT INTO users (username, email, password_hash) VALUES ($1, $2, $3) RETURNING id, username, email',
-            [username, email, hash],
+            `INSERT INTO users (username, email, password_hash, terms_version, terms_accepted_at)
+             VALUES ($1, $2, $3, $4::text, CASE WHEN $4::text IS NOT NULL THEN now() END) RETURNING id, username, email`,
+            [username, email, hash, acceptTerms ? TERMS_VERSION : null],
           );
           const token = await issueUserToken(db, rows[0].id, 'verify_email', config.verifyEmailTtlHours * 60);
           return { user: rows[0], token };
@@ -285,7 +307,7 @@ function createAuth({ pool, config, mailer }) {
       const token = str(req.body, 'token', { min: 20, max: 128 });
       await transaction(pool, async (db) => {
         const userId = await consumeUserToken(db, token, 'verify_email');
-        await db.query('UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1', [userId]);
+        await confirmEmail(db, userId, req.body.acceptTerms);
         log.info('Email verified', { userId });
       });
       res.json({ verified: true });
@@ -317,8 +339,8 @@ function createAuth({ pool, config, mailer }) {
       const hash = await argon2.hash(pw, ARGON2_OPTIONS);
       await transaction(pool, async (db) => {
         const userId = await consumeUserToken(db, token, 'password_reset');
-        // The link proves ownership of the address, so it also verifies it.
-        await db.query('UPDATE users SET password_hash = $1, email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $2', [hash, userId]);
+        await confirmEmail(db, userId, req.body.acceptTerms); // the link proves ownership of the address
+        await db.query('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, userId]);
         // A reset is what someone does after a credential leaked: every session dies.
         await db.query('UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL', [userId]);
         await db.query("UPDATE user_tokens SET used_at = now() WHERE user_id = $1 AND purpose = 'password_reset' AND used_at IS NULL", [userId]);

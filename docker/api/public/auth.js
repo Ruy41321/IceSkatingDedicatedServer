@@ -20,6 +20,10 @@
       rateLimited: 'Too many attempts, try again later.',
       failed: 'Something went wrong, try again in a moment.',
       working: 'Please wait...',
+      terms: 'I am at least 14 years old, I accept the licence agreement (EULA) and I have read the privacy policy.',
+      termsRequired: 'To go on, tick the box above.',
+      eula: 'Licence agreement (EULA)',
+      privacy: 'Privacy policy',
     },
     it: {
       verifyIntro: 'Premi il pulsante per confermare il tuo indirizzo email.',
@@ -37,6 +41,10 @@
       rateLimited: 'Troppi tentativi, riprova più tardi.',
       failed: 'Qualcosa è andato storto, riprova tra poco.',
       working: 'Attendere...',
+      terms: "Ho almeno 14 anni, accetto il contratto di licenza (EULA) e ho letto l'informativa sulla privacy.",
+      termsRequired: 'Per continuare spunta la casella qui sopra.',
+      eula: 'Contratto di licenza (EULA)',
+      privacy: 'Informativa sulla privacy',
     },
     es: {
       verifyIntro: 'Pulsa el botón para confirmar tu dirección de correo.',
@@ -54,6 +62,10 @@
       rateLimited: 'Demasiados intentos, vuelve a probar más tarde.',
       failed: 'Algo ha salido mal, vuelve a probar en un momento.',
       working: 'Espera...',
+      terms: 'Tengo al menos 14 años, acepto el contrato de licencia (EULA) y he leído la política de privacidad.',
+      termsRequired: 'Para continuar, marca la casilla de arriba.',
+      eula: 'Contrato de licencia (EULA)',
+      privacy: 'Política de privacidad',
     },
     fr: {
       verifyIntro: 'Appuie sur le bouton pour confirmer ton adresse e-mail.',
@@ -71,6 +83,10 @@
       rateLimited: 'Trop de tentatives, réessaie plus tard.',
       failed: 'Un problème est survenu, réessaie dans un instant.',
       working: 'Patiente...',
+      terms: "J'ai au moins 14 ans, j'accepte le contrat de licence (EULA) et j'ai lu la politique de confidentialité.",
+      termsRequired: 'Pour continuer, coche la case ci-dessus.',
+      eula: 'Contrat de licence (EULA)',
+      privacy: 'Politique de confidentialité',
     },
     de: {
       verifyIntro: 'Drücke auf die Schaltfläche, um deine E-Mail-Adresse zu bestätigen.',
@@ -88,6 +104,10 @@
       rateLimited: 'Zu viele Versuche, versuche es später noch einmal.',
       failed: 'Etwas ist schiefgelaufen, versuche es gleich noch einmal.',
       working: 'Bitte warten...',
+      terms: 'Ich bin mindestens 14 Jahre alt, akzeptiere den Lizenzvertrag (EULA) und habe die Datenschutzerklärung gelesen.',
+      termsRequired: 'Setze oben das Häkchen, um fortzufahren.',
+      eula: 'Lizenzvertrag (EULA)',
+      privacy: 'Datenschutzerklärung',
     },
     pt_BR: {
       verifyIntro: 'Aperte o botão para confirmar seu endereço de e-mail.',
@@ -105,6 +125,10 @@
       rateLimited: 'Muitas tentativas, tente de novo mais tarde.',
       failed: 'Algo deu errado, tente de novo daqui a pouco.',
       working: 'Aguarde...',
+      terms: 'Tenho pelo menos 14 anos, aceito o contrato de licença (EULA) e li a política de privacidade.',
+      termsRequired: 'Para continuar, marque a caixa acima.',
+      eula: 'Contrato de licença (EULA)',
+      privacy: 'Política de privacidade',
     },
   };
 
@@ -115,10 +139,14 @@
   const page = document.body.dataset.page;
   const button = document.getElementById('submit');
   const status = document.getElementById('status');
+  // Shown when the API asks for it: the account was created by a game without the acceptance box.
+  const terms = document.getElementById('terms');
 
   document.documentElement.lang = lang.replace('_', '-');
   document.querySelectorAll('[data-text]').forEach((el) => { el.textContent = t[el.dataset.text]; });
   document.querySelectorAll('[data-placeholder]').forEach((el) => { el.placeholder = t[el.dataset.placeholder]; });
+
+  document.querySelectorAll('#terms a').forEach((el) => { el.href += `?lang=${lang === 'it' ? 'it' : 'en'}`; });
 
   function show(message, isError) {
     status.textContent = message;
@@ -128,11 +156,13 @@
   async function post(path, body) {
     button.disabled = true;
     show(t.working, false);
+    if (!terms.hidden) body.acceptTerms = document.getElementById('accept').checked;
     try {
       const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       if (response.ok) return true;
       const data = await response.json().catch(() => ({}));
-      show(response.status === 429 ? t.rateLimited : data.code === 'invalid_or_expired_token' ? t.invalidLink : t.failed, true);
+      if (data.code === 'terms_required') terms.hidden = false;
+      show(data.code === 'terms_required' ? t.termsRequired : response.status === 429 ? t.rateLimited : data.code === 'invalid_or_expired_token' ? t.invalidLink : t.failed, true);
     } catch {
       show(t.failed, true);
     }
