@@ -40,6 +40,13 @@ without it `git archive` writes Windows line endings and the shell script and `.
 git -c core.autocrlf=false archive --format=tar HEAD:docker | ssh iceskating-vps 'tar -x -C /opt/iceskating'
 ```
 
+The game server is not in git: build it and send it too.
+
+```bash
+./build_server.sh
+tar -c -C docker/game_server/build IceSkating.x86_64 VERSION | ssh iceskating-vps 'mkdir -p /opt/iceskating/game_server/build && tar -x -C /opt/iceskating/game_server/build'
+```
+
 ### 2. Secrets `[vps]`
 
 Generated on the server, never printed (hex: no `$` for compose to interpolate):
@@ -142,28 +149,31 @@ the clients' commit and redeploy (below).
 
 ## Updating
 
-### API or compose changes
+One command, from Git Bash in this repository, for changes to the API, the compose file or the game server:
 
 ```bash
-git -c core.autocrlf=false archive --format=tar HEAD:docker | ssh iceskating-vps 'tar -x -C /opt/iceskating'
-ssh iceskating-vps 'cd /opt/iceskating && docker compose -f docker-compose.yml up -d --build'
+./deploy.sh
 ```
 
-`tar -x` overwrites files but never deletes: remove files dropped from the repo by hand. `.env` is
-not in the archive and is never touched. Schema changes = a new migration file; never edit one
-that is already applied.
+It builds the game server from the commit checked out in `../IceSkating` (another checkout can be given as argument),
+backs up the database, sends the committed `docker/` tree and the build, restarts what changed and checks API and
+game server from outside. It stops before touching anything if there are uncommitted changes or somebody is playing
+(`--now` goes on anyway: the players are disconnected). Check first that no heavy Unreal/Godot job runs on the PC.
 
-### New game server build (with every client release that changes the RPCs)
+- The built server (`docker/game_server/build/`) is **not in git**: `build_server.sh` makes it, on the development PC,
+  where Godot and its export templates already are. `/opt/iceskating/game_server/build/VERSION` on the VPS tells which
+  commit of the game is running.
+- Redeploy with every client release that changes the RPCs.
+- `tar -x` overwrites files but never deletes: remove files dropped from the repo by hand. `.env` is not sent and is
+  never touched. Schema changes = a new migration file; never edit one that is already applied.
 
-1. `[local]` In the IceSkating repo, with Godot **4.5.1** headless (check first that no heavy
-   Unreal/Godot job runs):
-   ```bash
-   "C:\Program Files\Godot_v4.5.1\Godot_v4.5.1-stable_win64_console.exe" --headless --path srcs --export-release "Linux" ../build/LinuxServer/IceSkating.x86_64
-   ```
-   The worktree needs the real LFS assets (`git lfs checkout`), not pointer files.
-2. Copy `build/LinuxServer/IceSkating.x86_64` to `docker/game_server/build/` here, commit it.
-3. Deploy as above (`up -d --build` rebuilds only the changed image). Players in a match are
-   disconnected while the container restarts.
+**Going back** to the version before the last deploy (its images are kept as `:previous`):
+
+```bash
+ssh iceskating-vps 'cd /opt/iceskating && for i in iceskating-api iceskating-game-server; do docker tag $i:previous $i:local; done && docker compose -f docker-compose.yml up -d --no-build'
+```
+
+If the deploy applied a migration, check that the old API works with the new schema, or restore the backup too.
 
 If the new server changes its command-line arguments, update `game_server/start_server.sh`
 (arguments are currently read by position: `--server --websocket-port=N --max-players=N`).
@@ -199,6 +209,7 @@ Container logs are rotated by Docker (3 × 10 MB per container).
 
 ```bash
 cd docker && cp .env.example .env    # set NODE_ENV=development, PUBLIC_BASE_URL=http://localhost:8090, any 32+ char secrets
+../build_server.sh                   # once, and after changes to the game: the server is not in git
 make dev-up                          # API :8090, game server :8091, Mailpit UI :8025, internal API :8092, DB :5432 (loopback)
 make test                            # API tests: register -> Mailpit -> verify -> login -> refresh -> reset, internal routes
 ```

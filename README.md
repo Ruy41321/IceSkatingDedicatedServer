@@ -15,7 +15,7 @@ docker/
 │   ├── migrations/          versioned SQL migrations, applied at start
 │   ├── public/              landing pages of the email links
 │   └── test/                end-to-end API tests (node --test) against the dev stack
-└── game_server/             headless Godot 4.5.1 server image (build/IceSkating.x86_64 = Linux export)
+└── game_server/             headless Godot 4.5.1 server image (built by build_server.sh, not in git)
 ```
 
 ## Services
