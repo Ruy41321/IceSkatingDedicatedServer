@@ -96,14 +96,14 @@ function createAuth({ pool, config, mailer }) {
 
   async function profile(db, userId) {
     const { rows } = await db.query(
-      `SELECT u.id, u.username, u.email, u.best_score, u.map_completed,
+      `SELECT u.id, u.username, u.email, u.best_score, u.map_completed, u.skin,
               (SELECT count(*)::int + 1 FROM users o WHERE o.best_score > u.best_score) AS rank
          FROM users u WHERE u.id = $1`,
       [userId],
     );
     const u = rows[0];
     if (!u) return null;
-    return { id: u.id, username: u.username, email: u.email, bestScore: u.best_score, mapsCompleted: u.map_completed, rank: u.rank };
+    return { id: u.id, username: u.username, email: u.email, bestScore: u.best_score, mapsCompleted: u.map_completed, rank: u.rank, skin: u.skin };
   }
 
   function signAccessToken(user) {
@@ -177,20 +177,23 @@ function createAuth({ pool, config, mailer }) {
 
   // ---------- middleware ----------
 
-  // Authenticates "Authorization: Bearer <access token>" and sets req.userId.
-  function requireAccessToken(req, res, next) {
-    const header = req.get('authorization') || '';
-    const match = /^Bearer\s+(\S+)$/i.exec(header);
-    if (!match) return next(new ApiError(401, 'invalid_token', 'Invalid token'));
+  // User id of a valid "Authorization: Bearer <access token>", null for anything else (missing,
+  // expired, forged, malformed or wrong-issuer tokens alike).
+  function accessTokenUser(req) {
+    const match = /^Bearer\s+(\S+)$/i.exec(req.get('authorization') || '');
+    if (!match) return null;
     try {
       const claims = jwt.verify(match[1], config.jwtSecret, { algorithms: ['HS256'], issuer: JWT_ISSUER, audience: JWT_AUDIENCE });
-      if (claims.typ !== 'access') throw new Error('not an access token');
-      req.userId = Number.parseInt(claims.sub, 10);
-      next();
+      return claims.typ === 'access' ? Number.parseInt(claims.sub, 10) : null;
     } catch {
-      // One answer for expired, forged, malformed and wrong-issuer tokens alike.
-      next(new ApiError(401, 'invalid_token', 'Invalid token'));
+      return null;
     }
+  }
+
+  // Refuses requests without a valid access token and sets req.userId.
+  function requireAccessToken(req, res, next) {
+    req.userId = accessTokenUser(req);
+    next(req.userId ? undefined : new ApiError(401, 'invalid_token', 'Invalid token'));
   }
 
   // ---------- handlers ----------
@@ -366,7 +369,7 @@ function createAuth({ pool, config, mailer }) {
     router.get('/auth/verify', requireAccessToken, verifyHandler);
   }
 
-  return { register, requireAccessToken, verifyHandler };
+  return { register, accessTokenUser, requireAccessToken, verifyHandler };
 }
 
 // Periodic housekeeping: expired links and sessions, and accounts never verified (frees the

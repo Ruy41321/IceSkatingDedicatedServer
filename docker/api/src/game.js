@@ -1,5 +1,5 @@
 'use strict';
-// Game data: public leaderboards and the internal routes used only by the dedicated game server.
+// Game data: public leaderboards, the player's character and the internal routes used only by the dedicated game server.
 
 const { transaction } = require('./db');
 const { ApiError, str, int, bool } = require('./http');
@@ -11,26 +11,60 @@ function paging(query) {
   return [limit, offset];
 }
 
-// Public routes, mounted under /api/v1.
-function registerPublic(router, pool) {
-  router.get('/leaderboard', async (req, res) => {
-    const { rows } = await pool.query(
-      `SELECT RANK() OVER (ORDER BY best_score DESC)::int AS position, username, best_score
-         FROM users WHERE best_score > 0
-        ORDER BY best_score DESC, username ASC LIMIT $1 OFFSET $2`,
-      paging(req.query),
-    );
-    res.json({ leaderboard: rows });
-  });
+// Characters of the game (PlayerSkins.SKINS). A new one must be added here before the game offers it.
+const SKINS = ['kid', 'girl', 'penguin', 'yeti'];
 
-  router.get('/leaderboard/levels', async (req, res) => {
-    const { rows } = await pool.query(
-      `SELECT ROW_NUMBER() OVER (ORDER BY map_completed DESC, username ASC)::int AS position, username, map_completed
-         FROM users WHERE map_completed > 0
-        ORDER BY map_completed DESC, username ASC LIMIT $1 OFFSET $2`,
-      paging(req.query),
-    );
-    res.json({ leaderboard: rows });
+// Path of each leaderboard -> column of users it is ordered by. Same score, same position.
+const LEADERBOARDS = {
+  '/leaderboard': 'best_score', // Ranked: best streak
+  '/leaderboard/levels': 'map_completed', // Career: levels completed
+};
+
+// The user's own place: position (null while the score is 0, as they are not listed) and the closest
+// player with a higher score (null for the first). Undefined if the account no longer exists.
+async function standing(pool, column, userId) {
+  const { rows } = await pool.query(
+    `SELECT u.${column} AS score, next.username, next.${column} AS next_score,
+            (SELECT count(*)::int + 1 FROM users o WHERE o.${column} > u.${column}) AS position
+       FROM users u
+       LEFT JOIN LATERAL (
+         SELECT o.username, o.${column} FROM users o WHERE o.${column} > u.${column}
+          ORDER BY o.${column}, o.username LIMIT 1
+       ) next ON true
+      WHERE u.id = $1`,
+    [userId],
+  );
+  const me = rows[0];
+  if (!me) return undefined;
+  return {
+    position: me.score > 0 ? me.position : null,
+    score: me.score,
+    next: me.username ? { username: me.username, score: me.next_score } : null,
+  };
+}
+
+// Public routes, mounted under /api/v1.
+function registerPublic(router, pool, auth) {
+  for (const [path, column] of Object.entries(LEADERBOARDS)) {
+    // Anyone can read them; with a valid access token the answer also has "me", the caller's place.
+    router.get(path, async (req, res) => {
+      const { rows } = await pool.query(
+        `SELECT RANK() OVER (ORDER BY ${column} DESC)::int AS position, username, skin, ${column}
+           FROM users WHERE ${column} > 0
+          ORDER BY ${column} DESC, username ASC LIMIT $1 OFFSET $2`,
+        paging(req.query),
+      );
+      const userId = auth.accessTokenUser(req);
+      res.json({ leaderboard: rows, me: userId ? await standing(pool, column, userId) : undefined });
+    });
+  }
+
+  router.post('/users/me/skin', auth.requireAccessToken, async (req, res) => {
+    const skin = str(req.body, 'skin', { max: 20 });
+    if (!SKINS.includes(skin)) throw new ApiError(400, 'invalid_request', 'Unknown skin', { field: 'skin' });
+    const { rowCount } = await pool.query('UPDATE users SET skin = $2 WHERE id = $1', [req.userId, skin]);
+    if (rowCount === 0) throw new ApiError(401, 'invalid_token', 'Invalid token');
+    res.status(204).end();
   });
 }
 

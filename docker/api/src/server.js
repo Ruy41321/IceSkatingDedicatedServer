@@ -66,7 +66,7 @@ function createPublicApp({ config, pool, auth }) {
   const api = express.Router();
   api.get('/health', health(pool));
   auth.register(api);
-  game.registerPublic(api, pool);
+  game.registerPublic(api, pool, auth);
   app.use('/api/v1', api);
 
   app.use(notFound);

@@ -323,6 +323,75 @@ test('internal routes: only on the internal listener, only with the shared secre
   assert.equal(me.data.user.bestScore, 7);
 });
 
+test('character: only its owner can set it, only the known ones, shown in both leaderboards', async () => {
+  const user = await registerVerified('skin');
+  const login = await api('POST', '/auth/login', { login: user.username, password: PASSWORD });
+  const auth = { Authorization: `Bearer ${login.data.accessToken}` };
+  assert.equal(login.data.user.skin, null, 'never sent');
+
+  assert.equal((await api('POST', '/users/me/skin', { skin: 'yeti' })).status, 401, 'no token');
+  for (const skin of ['dragon', '', 'YETI', 7, undefined]) {
+    assert.equal((await api('POST', '/users/me/skin', { skin }, auth)).data.field, 'skin', `refused: ${skin}`);
+  }
+  assert.equal((await api('POST', '/users/me/skin', { skin: 'yeti' }, auth)).status, 204);
+  assert.equal((await api('GET', '/auth/verify', undefined, auth)).data.user.skin, 'yeti');
+
+  const map = await newMap(`skin_${run}`);
+  await internal('POST', '/maps/user-completed', { user_id: login.data.user.id, map_id: map.data.mapId, completation_strike: 1 });
+  for (const path of ['/leaderboard', '/leaderboard/levels']) {
+    const { leaderboard } = (await api('GET', `${path}?limit=100`)).data;
+    assert.equal(leaderboard.find((row) => row.username === user.username).skin, 'yeti');
+  }
+
+  await api('POST', '/auth/delete-account', { password: PASSWORD }, auth);
+  assert.equal((await api('POST', '/users/me/skin', { skin: 'kid' }, auth)).status, 401, 'account gone');
+});
+
+test('own place in the leaderboards: position, score and next rival, also on ties', async () => {
+  // Scores nobody else has in the development database, above every other one
+  const top = (await api('GET', '/leaderboard?limit=1')).data.leaderboard[0]?.best_score ?? 0;
+  const players = {};
+  for (const tag of ['p', 'q', 'r', 'w']) {
+    const user = await registerVerified(`rank_${tag}`);
+    const { data } = await api('POST', '/auth/login', { login: user.username, password: PASSWORD });
+    players[tag] = { id: data.user.id, username: user.username, auth: { Authorization: `Bearer ${data.accessToken}` } };
+  }
+  const { p, q, r, w } = players;
+  const me = async (player, path) => (await api('GET', `${path}?limit=1`, undefined, player.auth)).data.me;
+  const map = await newMap(`rank_${run}`);
+  const play = (player, strike) => internal('POST', '/ranked/user-completed', { user_id: player.id, map_id: map.data.mapId, completation_strike: strike });
+  await play(p, top + 9);
+  await play(q, top + 5);
+  await play(r, top + 5);
+
+  assert.deepEqual(await me(p, '/leaderboard'), { position: 1, score: top + 9, next: null });
+  const second = { position: 2, score: top + 5, next: { username: p.username, score: top + 9 } };
+  assert.deepEqual(await me(q, '/leaderboard'), second);
+  assert.deepEqual(await me(r, '/leaderboard'), second, 'same score, same position, same rival');
+  const out = await me(w, '/leaderboard');
+  assert.equal(out.position, null, 'no score, no position');
+  assert.equal(out.score, 0);
+  assert.ok(out.next.score > 0);
+
+  // Career: ties share the position as well
+  const levels = (await api('GET', '/leaderboard/levels?limit=100')).data.leaderboard;
+  for (const row of levels) {
+    assert.equal(row.position, levels.filter((other) => other.map_completed > row.map_completed).length + 1);
+  }
+  assert.equal((await me(p, '/leaderboard/levels')).position, null, 'Ranked wins are not Career levels');
+
+  // Public as before without a token; an invalid one is ignored
+  const anonymous = await api('GET', '/leaderboard?limit=1');
+  assert.equal(anonymous.status, 200);
+  assert.ok(!('me' in anonymous.data));
+  const invalid = await api('GET', '/leaderboard?limit=1', undefined, { Authorization: 'Bearer nope' });
+  assert.equal(invalid.status, 200);
+  assert.ok(!('me' in invalid.data));
+
+  // The next runs start again from the same leaderboard
+  for (const player of Object.values(players)) await api('POST', '/auth/delete-account', { password: PASSWORD }, player.auth);
+});
+
 test('maps: new for both players, growing with the target, varied; the reserve counts the ones nobody completed', async () => {
   const [a, b, c] = await Promise.all(['i', 'j', 'k'].map(async (prefix) => {
     const user = await registerVerified(prefix);
