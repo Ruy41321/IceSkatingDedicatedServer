@@ -168,8 +168,8 @@ game server from outside. It stops before touching anything if there are uncommi
 - `tar -x` overwrites files but never deletes: remove files dropped from the repo by hand. `.env` is not sent and is
   never touched. Schema changes = a new migration file; never edit one that is already applied.
 
-The privacy policy describes this setup: Caddy without an access log, log rotation by size, the providers used, the
-backups. Check it before changing any of them, and set its date to the day it goes online for the first time.
+The privacy policy describes this setup: Caddy without an access log, how long logs and backups last, the providers
+used. Check it before changing any of them, and set the date of a new version to the day it goes online.
 
 **Going back** to the version before the last deploy (its images are kept as `:previous`):
 
@@ -203,24 +203,34 @@ containers keep running until the new ones are ready.
 | Restart everything | `make restart` |
 
 Generated maps are in the database (column `maps.grid`), so its backup is complete. The `iceskating_game_data`
-volume only holds settings, logs and the map files from before migration 0002. **Once**, right after the deploy
+volume only holds settings and the map files from before migration 0002. **Once**, right after the deploy
 that applies that migration, run `bash import_map_files.sh` to copy those files into the database: until then
 the old maps are not handed out (new ones are generated).
 
 ### Backup retention
 
-Database dumps are kept for **30 days at most**, as the privacy policy states. `prune_backups.sh` deletes the older
-`backups/*.dump` and nothing else; the cron of `deploy` runs it every day, also when no new backup is made.
+Backups are kept for **30 days at most**, as the privacy policy states. `prune_backups.sh` deletes the older
+`backups/*.dump` and `backups/*.tgz` (archives of the game server's volume) and nothing else; the cron of `deploy` runs it every day, also when no new backup is made.
 **Once**, after the deploy that brings the script to `/opt/iceskating` (it can be repeated: the entry is replaced):
 
 ```bash
 bash /opt/iceskating/prune_backups.sh && (crontab -l 2>/dev/null | grep -v prune_backups.sh; echo '17 4 * * * bash /opt/iceskating/prune_backups.sh 2>&1 | logger -t iceskating-backups') | crontab - && crontab -l
 ```
 
-**Expected:** the names of the dumps deleted now, if any, then the `17 4 * * *` line. Later runs are in
-`journalctl -t iceskating-backups`. Dumps copied elsewhere (another folder, a PC) must be deleted by hand within the same term.
+**Expected:** the names of the backups deleted now, if any, then the `17 4 * * *` line. Later runs are in
+`journalctl -t iceskating-backups`. Backups copied elsewhere (another folder, a PC) must be deleted by hand within the same term.
 
-Container logs are rotated by Docker (3 × 10 MB per container).
+### Logs
+
+Container logs are rotated by Docker (3 × 10 MB per container): a limit by size, not by days. The game server writes no
+other log. The system logs of the host, where Caddy writes its errors with the visitor's IP address, last 30 days at
+most, as the privacy policy states: `/etc/systemd/journald.conf.d/retention.conf` (`MaxRetentionSec=29day`,
+`MaxFileSec=1day`) and `/etc/logrotate.d/rsyslog` (3 weekly rotations). They are shared with the other sites of the VPS.
+
+### Mailbox
+
+The privacy policy promises to delete the messages of the users within 12 months of the last reply: by hand, in the
+mailbox iceskating@luigipennisi.dev.
 
 ## Development
 

@@ -32,7 +32,7 @@ const PASSWORD_MAX = 128; // bounded so a huge "password" cannot become an Argon
 // OWASP minimum for Argon2id (19 MiB, 2 passes): cheap enough for a small shared VPS.
 const ARGON2_OPTIONS = { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 };
 // Version of public/eula.html and public/privacy.html (their data-version): change them together.
-const TERMS_VERSION = '1.0';
+const TERMS_VERSION = '1.1';
 const JWT_ISSUER = 'iceskating-api';
 const JWT_AUDIENCE = 'iceskating';
 

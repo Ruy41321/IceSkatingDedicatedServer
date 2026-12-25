@@ -17,8 +17,9 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-iceskating}
       POSTGRES_USER: ${POSTGRES_USER:-iceskating}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-    # Small footprint: the VPS is shared with other stacks.
-    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=30", "-c", "work_mem=2MB"]
+    # Small footprint: the VPS is shared with other stacks. Terse errors: the details would write to the log the
+    # values of the refused row, such as the email of someone who registers twice.
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=30", "-c", "work_mem=2MB", "-c", "log_error_verbosity=terse"]
     volumes:
       - db_data:/var/lib/postgresql/data
     healthcheck:
@@ -89,7 +90,7 @@ services:
     ports:
       - "127.0.0.1:${GAME_HOST_PORT:-8091}:7001"
     volumes:
-      # Godot user://: settings, logs, and the .map files from before migration 0002.
+      # Godot user://: settings and the .map files from before migration 0002.
       - "game_data:/home/gameserver/.local/share/godot/app_userdata/Ice Skating"
     depends_on:
       api:
